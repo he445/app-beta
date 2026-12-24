@@ -14,6 +14,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from conftest import page_150, save
+from qa_engine.adapters.numbering import SidecarNumberingReader
 from qa_engine.application.analyze import BatchAnalysis
 from qa_engine.application.contracts import validate
 from qa_engine.application.profile import Profile
@@ -25,6 +26,7 @@ from qa_engine.entrypoints.http.app import create_app
 from qa_engine.entrypoints.http.settings import Settings
 
 TOKEN = "segredo-de-teste"
+SIDECAR = SidecarNumberingReader()
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 DECIDED = {"action": "approve", "reviewer": "g1", "decided_at": "2026-12-01T10:00:00+00:00"}
 
@@ -59,11 +61,25 @@ def test_first_process_is_released_without_cross_process_rules(
     assert final.final and any(f.rule == "duplicate_page" for f in final.findings)
 
     # O conferente decide tudo do DOC1 antes de a caixa terminar.
-    previous = merge_release(None, analysis_json(partial), test_profile, two_processes, final=False)
+    previous = merge_release(
+        None,
+        analysis_json(partial),
+        test_profile,
+        two_processes,
+        final=False,
+        numbering_reader=SIDECAR,
+    )
     for finding in previous["findings"]:
         finding["decision"] = dict(DECIDED)
     decided = {f["id"] for f in previous["findings"]}
-    merged = merge_release(previous, analysis_json(final), test_profile, two_processes, final=True)
+    merged = merge_release(
+        previous,
+        analysis_json(final),
+        test_profile,
+        two_processes,
+        final=True,
+        numbering_reader=SIDECAR,
+    )
     by_id = {f["id"]: f for f in merged["findings"]}
     assert all(by_id[fid].get("decision") == DECIDED for fid in decided)  # nada se perde
     duplicate = next(f for f in merged["findings"] if f["rule"] == "duplicate_page")

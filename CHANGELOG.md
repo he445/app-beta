@@ -6,6 +6,13 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Alterado
+
+- **Camada de aplicação sem importar adaptadores:** formatos aceitos e exibição de
+  caminhos passam para o domínio, a máscara de caminhos para `application/masking.py` e a
+  criação dos modelos para `application/services.py`, atrás do protocolo `PageTools`. O
+  teste de arquitetura passa a vigiar `application`, com `services.py` como única exceção.
+
 ## [1.3.0] — 2026-11-20
 
 ### Adicionado

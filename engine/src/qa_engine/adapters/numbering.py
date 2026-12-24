@@ -16,9 +16,8 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from qa_engine.domain.formats import SIDECAR_NAME
 from qa_engine.domain.sequencing import Mark, Reading
-
-SIDECAR_NAME = "numbering.json"
 
 
 def marks_from_json(items: Sequence[Mapping[str, object]]) -> tuple[Mark, ...]:

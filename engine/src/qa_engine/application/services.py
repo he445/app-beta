@@ -1,22 +1,77 @@
-"""Montagem padrão dos adaptadores (raiz de composição)."""
+"""Montagem padrão dos adaptadores (raiz de composição).
+
+É o único módulo de ``application`` que conhece ``adapters`` (``tests/test_architecture.py``).
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from qa_engine import __version__
 from qa_engine.adapters.images import FileImageSource
 from qa_engine.adapters.metadata import PillowMetadataReader
 from qa_engine.adapters.numbering import SidecarNumberingReader
+from qa_engine.adapters.orientation import PaddleOrientationClassifier
 from qa_engine.adapters.system import ProcessPoolExecutor, SerialExecutor, SystemClock
+from qa_engine.adapters.text_detection import OpenCvTextDetector, PaddleTextDetector
+from qa_engine.adapters.text_recognition import recognizer_by_name
 from qa_engine.application.analyze import (
     BatchAnalysis,
     DocumentCallback,
     ProgressCallback,
     analyze_batch,
 )
-from qa_engine.application.profile import Profile
-from qa_engine.ports import Clock
+from qa_engine.application.numbering_image import DEFAULT_CONFUSIONS, ImageNumberingReader
+from qa_engine.application.profile import NumberingImageConfig, Profile
+from qa_engine.ports import Clock, ImageSource, OrientationClassifier
+
+_CLASSIFIERS: dict[Path, OrientationClassifier] = {}
+_READERS: dict[
+    tuple[Path, str, float, float, tuple[tuple[str, str, float], ...]], ImageNumberingReader
+] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultPageTools:
+    """``PageTools`` com Pillow, PDFium e os modelos ONNX embarcados.
+
+    Não guarda modelo nenhum: eles ficam no módulo, carregados uma vez por processo, e o
+    objeto que vai para cada processo de análise continua leve.
+    """
+
+    images: ImageSource = field(default_factory=FileImageSource)
+
+    def classifier(self, models_dir: Path) -> OrientationClassifier:
+        """Classificador de orientação do processo (carregado uma vez por processo)."""
+        key = models_dir.resolve()
+        if key not in _CLASSIFIERS:
+            _CLASSIFIERS[key] = PaddleOrientationClassifier(key)
+        return _CLASSIFIERS[key]
+
+    def numbering(self, models_dir: Path, config: NumberingImageConfig) -> ImageNumberingReader:
+        """Leitor de numeração do processo (modelos carregados uma vez por processo)."""
+        key = (
+            models_dir.resolve(),
+            config.recognizer,
+            config.struck_threshold,
+            config.min_height_mm,
+            config.confusions,
+        )
+        if key not in _READERS:
+            _READERS[key] = ImageNumberingReader(
+                PaddleTextDetector(key[0]),
+                recognizer_by_name(key[0], config.recognizer),
+                struck_threshold=config.struck_threshold,
+                min_height_mm=config.min_height_mm,
+                fallback=OpenCvTextDetector(),
+                confusions=config.confusions or DEFAULT_CONFUSIONS,
+            )
+        return _READERS[key]
+
+
+PAGE_TOOLS = DefaultPageTools()
+"""Ferramentas padrão da análise de uma página."""
 
 
 def run_analysis(
@@ -53,6 +108,7 @@ def run_analysis(
         image_source=FileImageSource(),
         metadata_reader=PillowMetadataReader(),
         numbering_reader=SidecarNumberingReader(),
+        page_tools=PAGE_TOOLS,
         executor=executor,
         clock=clock or SystemClock(),
         name=name,

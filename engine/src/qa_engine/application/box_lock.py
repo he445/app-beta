@@ -18,8 +18,8 @@ from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 
-from qa_engine.adapters.images import SUPPORTED_SUFFIXES
 from qa_engine.application.layout import RESERVED
+from qa_engine.domain.formats import SUPPORTED_SUFFIXES
 from qa_engine.ports import BoxLock, BoxLockStore
 
 log = logging.getLogger("qa_engine.box_lock")

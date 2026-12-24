@@ -15,6 +15,7 @@ from typing import Any
 from qa_engine.application.profile import Profile
 from qa_engine.application.review import ManualOrder, recompute_summary, renumber
 from qa_engine.domain.sequencing import Folio, Mark, parse_folio
+from qa_engine.ports import NumberingReader
 
 COMPLEMENTS_DIR = "complementos"
 """Pasta, dentro da pasta de trabalho do lote, com as folhas inseridas."""
@@ -78,6 +79,8 @@ def insert_page(
     position: int,
     overrides: Mapping[str, str] | None = None,
     manual_orders: Mapping[str, ManualOrder] | None = None,
+    *,
+    numbering_reader: NumberingReader,
 ) -> dict[str, Any]:
     """O relatório com a folha nova na posição ``position`` e a sequência resolvida de novo.
 
@@ -93,6 +96,7 @@ def insert_page(
         overrides: numeração digitada, por página.
         manual_orders: ordem escolhida pelo revisor, por documento (a do processo já
             inclui a folha nova quando o revisor tinha reordenado).
+        numbering_reader: relê a numeração que não está gravada no relatório.
     """
     new: dict[str, Any] = copy.deepcopy(dict(report))
     doc = next(d for d in new["documents"] if d["id"] == document_id)
@@ -118,7 +122,9 @@ def insert_page(
         doc["page_ids"].insert(min(position, len(doc["page_ids"])), entry["id"])
     _reindex(new, doc)
     new["findings"] += [dict(f) for f in findings]
-    resolved = renumber(new, profile, batch_root, dict(overrides or {}), orders)
+    resolved = renumber(
+        new, profile, batch_root, dict(overrides or {}), orders, numbering_reader=numbering_reader
+    )
     resolved["batch"]["summary"] = recompute_summary(resolved, profile)
     return resolved
 
@@ -130,6 +136,8 @@ def remove_page(
     page_id: str,
     overrides: Mapping[str, str] | None = None,
     manual_orders: Mapping[str, ManualOrder] | None = None,
+    *,
+    numbering_reader: NumberingReader,
 ) -> dict[str, Any]:
     """Desfaz a inserção: tira a folha, as sinalizações dela e resolve a sequência de novo."""
     new: dict[str, Any] = copy.deepcopy(dict(report))
@@ -146,7 +154,7 @@ def remove_page(
         for k, o in (manual_orders or {}).items()
     }
     typed = {k: v for k, v in (overrides or {}).items() if k != page_id}
-    resolved = renumber(new, profile, batch_root, typed, orders)
+    resolved = renumber(new, profile, batch_root, typed, orders, numbering_reader=numbering_reader)
     resolved["batch"]["summary"] = recompute_summary(resolved, profile)
     return resolved
 

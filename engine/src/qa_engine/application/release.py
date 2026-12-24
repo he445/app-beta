@@ -17,6 +17,7 @@ from typing import Any
 from qa_engine.application.profile import Profile
 from qa_engine.application.review import ManualOrder, recompute_summary, set_manual_numbering
 from qa_engine.domain.model import Severity
+from qa_engine.ports import NumberingReader
 
 
 def _targets(doc: Mapping[str, Any]) -> set[str]:
@@ -30,6 +31,7 @@ def merge_release(
     batch_root: Path,
     *,
     final: bool,
+    numbering_reader: NumberingReader,
     overrides: Mapping[str, str] | None = None,
     manual_orders: Mapping[str, ManualOrder] | None = None,
 ) -> dict[str, Any]:
@@ -41,6 +43,7 @@ def merge_release(
         profile: perfil do lote.
         batch_root: pasta do lote (para reler o ``numbering.json`` na re-resolução).
         final: passada final do lote.
+        numbering_reader: relê a numeração que não está gravada no relatório.
         overrides: numeração digitada pelo revisor, por página.
         manual_orders: ordem escolhida pelo revisor, por documento.
     """
@@ -69,7 +72,9 @@ def merge_release(
     typed = {pid: v for pid, v in (overrides or {}).items() if pid in known}
     orders = {doc: o for doc, o in (manual_orders or {}).items() if doc in docs}
     if typed or orders:
-        merged = set_manual_numbering(merged, profile, batch_root, typed, orders)
+        merged = set_manual_numbering(
+            merged, profile, batch_root, typed, orders, numbering_reader=numbering_reader
+        )
     rank = {s.value: s.rank for s in Severity}
     merged["findings"].sort(
         key=lambda f: (-rank[f["severity"]], f["rule"], f["target"]["kind"], f["target"]["id"])

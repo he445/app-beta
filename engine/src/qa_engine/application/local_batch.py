@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
-from qa_engine.adapters.images import SUPPORTED_SUFFIXES
 from qa_engine.application.layout import RESERVED
+from qa_engine.domain.formats import SUPPORTED_SUFFIXES
 from qa_engine.ports import BatchFolder, FileStamp
 
 SNAPSHOT_FILE = "snapshot.json"

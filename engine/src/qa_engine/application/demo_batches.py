@@ -12,7 +12,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from qa_engine.adapters.images import SUPPORTED_SUFFIXES
+from qa_engine.domain.formats import SUPPORTED_SUFFIXES
 
 ANSWER_KEY = "gabarito.json"
 """O gabarito fica no servidor: a ferramenta não pode ver a resposta."""

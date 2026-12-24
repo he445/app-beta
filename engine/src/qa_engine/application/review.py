@@ -9,7 +9,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from qa_engine.adapters.numbering import SidecarNumberingReader
 from qa_engine.application.analyze import summarize
 from qa_engine.application.layout import read_manifest
 from qa_engine.application.profile import Profile
@@ -39,6 +38,7 @@ from qa_engine.domain.model import (
     TargetKind,
 )
 from qa_engine.domain.sequencing import Mark, PageCandidates, Reading, parse_folio
+from qa_engine.ports import NumberingReader
 
 SEQUENCE_RULES = {"missing_page", "out_of_order", "numbering_review", "completeness_unverifiable"}
 
@@ -194,6 +194,8 @@ def set_manual_numbering(
     batch_root: Path,
     overrides: Mapping[str, str],
     manual_orders: Mapping[str, ManualOrder] | None = None,
+    *,
+    numbering_reader: NumberingReader,
 ) -> dict[str, Any]:
     """Caso de uso da tela de Sequência: numeração digitada e ordem escolhida pelo revisor.
 
@@ -215,7 +217,14 @@ def set_manual_numbering(
             raise ValueError(f"documento desconhecido: {doc_id}")
         if sorted(order.page_ids) != sorted(doc["page_ids"]):
             raise ValueError("a ordem precisa ter cada página do documento uma vez")
-    return renumber(report, profile, batch_root, overrides, manual_orders)
+    return renumber(
+        report,
+        profile,
+        batch_root,
+        overrides,
+        manual_orders,
+        numbering_reader=numbering_reader,
+    )
 
 
 def renumber(
@@ -224,6 +233,8 @@ def renumber(
     batch_root: Path,
     overrides: Mapping[str, str],
     manual_orders: Mapping[str, ManualOrder] | None = None,
+    *,
+    numbering_reader: NumberingReader,
 ) -> dict[str, Any]:
     """Ressolve a sequência dos documentos com a numeração digitada pelo revisor.
 
@@ -231,6 +242,7 @@ def renumber(
     revisor, a sequência é resolvida nessa ordem e ela vai para o lote corrigido
     (``manual_order``). As sinalizações de sequência são regeneradas; decisões já
     tomadas são preservadas quando a sinalização regenerada tem o mesmo identificador.
+    Sem marcas gravadas no relatório, elas vêm de ``numbering_reader`` (``numbering.json``).
 
     Raises:
         ValueError: se algum valor digitado não for uma folha válida.
@@ -244,7 +256,7 @@ def renumber(
     keys = {f"{p['source_file']}#{p['page_in_file']}": p["id"] for p in new["pages"]}
     read, sources = report_marks(new["pages"])
     if not read:
-        marks = SidecarNumberingReader().read(batch_root, list(keys))
+        marks = numbering_reader.read(batch_root, list(keys))
         read = {keys[k]: tuple(v) for k, v in marks.items()}
         sources = dict.fromkeys(read, "sidecar")
     by_page: dict[str, tuple[Mark, ...]] = dict(read)

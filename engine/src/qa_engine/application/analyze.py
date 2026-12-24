@@ -8,15 +8,15 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
-from qa_engine.adapters.metadata import LOSSY_COMPRESSIONS
-from qa_engine.application.layout import DocumentLayout, discover, read_manifest
+from qa_engine.application.layout import RESERVED, DocumentLayout, discover, read_manifest
 from qa_engine.application.metadata import MetadataField, document_metadata, match_station
-from qa_engine.application.numbering_image import DEFAULT_CONFUSIONS, ImageNumberingReader
+from qa_engine.application.numbering_image import ImageNumberingReader
 from qa_engine.application.profile import NumberingImageConfig, Profile
 from qa_engine.detectors import (
     black_borders,
@@ -39,6 +39,7 @@ from qa_engine.detectors.base import (
 from qa_engine.detectors.features import compute_features
 from qa_engine.detectors.registry import PAGE_DETECTORS, manifest, params_for
 from qa_engine.domain import ids
+from qa_engine.domain.formats import LOSSY_COMPRESSIONS, SIDECAR_NAME, SUPPORTED_SUFFIXES
 from qa_engine.domain.model import (
     Document,
     DocumentState,
@@ -109,44 +110,26 @@ class PageResult:
     """Só traço fraco, sem tinta, na numeração ou nos cantos: branca vai para revisão."""
 
 
-def _classifier(models_dir: Path) -> OrientationClassifier:
-    """Classificador de orientação do processo (carregado uma vez por processo)."""
-    from qa_engine.adapters.orientation import PaddleOrientationClassifier
+class PageTools(Protocol):
+    """Ferramentas que um processo de análise usa para medir uma página.
 
-    key = models_dir.resolve()
-    if key not in _CLASSIFIERS:
-        _CLASSIFIERS[key] = PaddleOrientationClassifier(key)
-    return _CLASSIFIERS[key]
+    A montagem padrão (Pillow, PDFium e os modelos ONNX) fica em ``application.services``.
+    A implementação é enviada a cada processo de análise: precisa ser serializável, e os
+    modelos são carregados uma vez por processo.
+    """
 
+    @property
+    def images(self) -> ImageSource:
+        """Leitura das páginas."""
+        ...
 
-_CLASSIFIERS: dict[Path, OrientationClassifier] = {}
-_READERS: dict[
-    tuple[Path, str, float, float, tuple[tuple[str, str, float], ...]], ImageNumberingReader
-] = {}
+    def classifier(self, models_dir: Path) -> OrientationClassifier:
+        """Classificador de orientação com os modelos de ``models_dir``."""
+        ...
 
-
-def _reader(models_dir: Path, config: NumberingImageConfig) -> ImageNumberingReader:
-    """Leitor de numeração do processo (modelos carregados uma vez por processo)."""
-    from qa_engine.adapters.text_detection import OpenCvTextDetector, PaddleTextDetector
-    from qa_engine.adapters.text_recognition import recognizer_by_name
-
-    key = (
-        models_dir.resolve(),
-        config.recognizer,
-        config.struck_threshold,
-        config.min_height_mm,
-        config.confusions,
-    )
-    if key not in _READERS:
-        _READERS[key] = ImageNumberingReader(
-            PaddleTextDetector(key[0]),
-            recognizer_by_name(key[0], config.recognizer),
-            struck_threshold=config.struck_threshold,
-            min_height_mm=config.min_height_mm,
-            fallback=OpenCvTextDetector(),
-            confusions=config.confusions or DEFAULT_CONFUSIONS,
-        )
-    return _READERS[key]
+    def numbering(self, models_dir: Path, config: NumberingImageConfig) -> ImageNumberingReader:
+        """Leitor de numeração por imagem com os modelos de ``models_dir``."""
+        ...
 
 
 ORIENTED_RULES = frozenset({"skew"})
@@ -194,7 +177,7 @@ def oriented_view(gray: Any, angle: int) -> Any:
 
 def analyze_page(
     task: PageTask,
-    source: ImageSource | None = None,
+    tools: PageTools,
     classifier: OrientationClassifier | None = None,
 ) -> PageResult:
     """Decodifica uma página e calcula as medidas de cada detector ligado (função de processo).
@@ -203,13 +186,14 @@ def analyze_page(
     se a página estiver de lado ou de cabeça para baixo com probabilidade de pelo menos
     ``review_threshold``, mede as regras que dependem do sentido do texto (inclinação)
     numa vista girada em memória. As demais regras medem a imagem original.
-    """
-    if source is None:
-        from qa_engine.adapters.images import FileImageSource
 
-        source = FileImageSource()
+    Args:
+        task: página e regras.
+        tools: leitura de imagem e modelos.
+        classifier: classificador a usar no lugar do de ``tools`` (testes e calibração).
+    """
     try:
-        loaded = source.load(task.path, task.page_in_file, ANALYSIS_DPI)
+        loaded = tools.images.load(task.path, task.page_in_file, ANALYSIS_DPI)
     except LoadError as exc:
         return PageResult(error=str(exc))
     raster = PageRaster(
@@ -224,7 +208,7 @@ def analyze_page(
     pre_skew: Observation | None = None
     if orientation.ID in rules and not orientation.skips(features, rules[orientation.ID]):
         if classifier is None and task.models_dir is not None:
-            classifier = _classifier(task.models_dir)
+            classifier = tools.classifier(task.models_dir)
         if classifier is not None:
             orient_params = rules[orientation.ID]
             skew_params = rules.get(skew.ID) or params_for(skew.ID, None)
@@ -268,7 +252,7 @@ def analyze_page(
     blank_params = rules.get(blank_page.ID)
     numbering_read = None
     if task.numbering is not None and task.models_dir is not None:
-        numbering_read = _reader(task.models_dir, task.numbering).read(
+        numbering_read = tools.numbering(task.models_dir, task.numbering).read(
             page_upright,
             ANALYSIS_DPI,
             task.numbering.regions,
@@ -284,7 +268,7 @@ def analyze_page(
         and features.ink_coverage < float(blank_params["near_blank_threshold"])
     ):
         # Página quase vazia: a orientação não é confiável, então procura nos quatro cantos.
-        written, corner_faint = _reader(task.models_dir, task.blank_corners).corner_writing(
+        written, corner_faint = tools.numbering(task.models_dir, task.blank_corners).corner_writing(
             raster.gray, ANALYSIS_DPI, blank_page.ink_check(features.paper_level, blank_params)
         )
         faint = faint or corner_faint
@@ -460,6 +444,7 @@ def analyze_batch(
     image_source: ImageSource,
     metadata_reader: MetadataReader,
     numbering_reader: NumberingReader,
+    page_tools: PageTools,
     executor: Executor,
     clock: Clock,
     name: str | None = None,
@@ -478,6 +463,7 @@ def analyze_batch(
         image_source: porta de leitura de imagens.
         metadata_reader: porta de metadados.
         numbering_reader: porta de leitura da numeração de folhas.
+        page_tools: ferramentas de cada processo de análise (imagem e modelos).
         executor: porta de paralelismo.
         clock: porta de tempo.
         name: nome do lote (padrão: nome da pasta).
@@ -497,9 +483,6 @@ def analyze_batch(
     candidates = sorted(p for p in root.rglob("*") if p.is_file())
     file_meta: dict[str, FileMetadata] = {}
     page_counts: dict[str, int | str] = {}
-    from qa_engine.adapters.images import SUPPORTED_SUFFIXES
-    from qa_engine.application.layout import RESERVED
-
     for path in candidates:
         rel = path.relative_to(root).as_posix()
         if path.name in RESERVED or path.suffix.lower() not in SUPPORTED_SUFFIXES:
@@ -522,8 +505,6 @@ def analyze_batch(
         rel: match_station(profile.stations, dict(meta.tags), rel) or fallback
         for rel, meta in file_meta.items()
     }
-    from qa_engine.adapters.numbering import SIDECAR_NAME
-
     has_sidecar = (root / SIDECAR_NAME).is_file()
     read_images = (
         profile.numbering_enabled
@@ -570,7 +551,7 @@ def analyze_batch(
         for _, rel, page_in_file, ok in plan
         if ok is not None
     ]
-    results_iter = executor.map(analyze_page, tasks)
+    results_iter = executor.map(partial(analyze_page, tools=page_tools), tasks)
     pages: list[Page] = []
     observations: dict[str, dict[str, Observation]] = {}
     scales: dict[str, float] = {}

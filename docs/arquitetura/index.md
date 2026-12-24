@@ -42,12 +42,17 @@ Quem usa e o que entra e sai: [diagrama de contexto](c4.md#contexto).
 | --- | --- | --- |
 | `domain` | Entidades, severidade, resolvedor de sequência, pontuação e veredito | Só a linguagem |
 | `detectors` | Uma regra por defeito: `measure` (por página) e `evaluate` (contra o lote) | Domínio, portas e matrizes (NumPy, OpenCV) |
-| `application` | Casos de uso: analisar lote, decidir, corrigir, lote corrigido, exportar | Domínio, detectores e portas |
+| `application` | Casos de uso: analisar lote, decidir, corrigir, lote corrigido, exportar | Domínio, detectores e portas (só `services.py`, a raiz de composição, conhece adaptadores) |
 | `ports` | Interfaces: `ImageSource`, `MetadataReader`, `NumberingReader`, `Executor`, `Clock`, `ReviewStore`, `PageVersionStore`, `CorrectedBatchWriter`, `SettingsSource`, `BatchFolder`, `OrientationClassifier`, `BoxLockStore` | Domínio |
 | `adapters` | Implementações das portas (Pillow, pypdfium2, SQLite, zip e pasta, pastas locais e de rede, configuração em TOML) | Portas e a ferramenta que embrulham |
 | `entrypoints` | API HTTP (FastAPI) e linha de comando `qa` | Aplicação e contrato |
 
-A dependência sempre aponta para dentro; `engine/tests/test_architecture.py` cobra isso.
+A dependência sempre aponta para dentro; `engine/tests/test_architecture.py` cobra isso em
+`domain`, `detectors`, `ports` e `application`. A única exceção é
+`application/services.py`, que monta os adaptadores de verdade: os casos de uso recebem
+as ferramentas por parâmetro (`PageTools` para medir uma página, `NumberingReader` para a
+numeração), e o que as duas camadas precisam saber fica no domínio (`formats.py`,
+`paths.py`).
 Diagramas: [contêineres](c4.md#contêineres) e [componentes](c4.md#componentes-do-motor).
 
 Estrutura do repositório:

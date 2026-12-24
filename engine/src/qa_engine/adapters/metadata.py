@@ -16,7 +16,7 @@ from typing import Any
 import pypdfium2 as pdfium
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
-from qa_engine.adapters.images import PDF_SUFFIXES
+from qa_engine.domain.formats import PDF_SUFFIXES
 from qa_engine.ports import FileMetadata, PreservedTags
 
 _TIFF_TAGS = {306: "datetime", 271: "make", 272: "model", 305: "software", 315: "artist"}
@@ -35,7 +35,6 @@ _TIFF_COMPRESSION = {
     32773: "packbits",
     32946: "deflate",
 }
-LOSSY_COMPRESSIONS = {"jpeg"}
 UNREADABLE_SHA256 = hashlib.sha256(b"").hexdigest()
 
 STRUCTURAL_TAGS = frozenset(

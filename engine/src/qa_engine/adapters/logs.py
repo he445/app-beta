@@ -8,27 +8,15 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
-import re
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
+from qa_engine.application.masking import mask_paths
+
 LOG_FILE = "qa.log"
 MAX_BYTES = 5 * 1024 * 1024
 BACKUPS = 10
-_SEGMENT = r"[^\\/:*?\"<>|\r\n]*[^\\/:*?\"<>|\s]"  # pasta: pode ter espaço, não no fim
-_LAST = r"[^\\/:*?\"<>|\s]*"
-_ABSOLUTE = re.compile(
-    # Windows: C:\..., \\?\C:\..., \\servidor\pasta\... Pastas podem ter espaço; o último
-    # trecho (arquivo) termina no primeiro espaço. Mascarar demais é seguro; de menos, não.
-    rf"(?:\\\\\?\\(?:UNC\\)?|[A-Za-z]:\\|\\\\)(?:{_SEGMENT}\\)*{_LAST}"
-    r"|(?<![\w.])/(?:home|Users|mnt|media|srv|root|tmp)/[^\s'\"<>|]+"  # /home/..., /Users/...
-)
-
-
-def mask_paths(text: str) -> str:
-    """Troca caminhos absolutos por ``<caminho>``: nome de usuário e de pasta não vão ao log."""
-    return _ABSOLUTE.sub("<caminho>", text)
 
 
 class MaskingFormatter(logging.Formatter):

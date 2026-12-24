@@ -20,7 +20,6 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from qa_engine.adapters.local_folder import display_path
 from qa_engine.application.bulk import SkipCategory, plan_bulk, plan_decisions, skip_entry
 from qa_engine.application.complements import page_path
 from qa_engine.application.contracts import validate
@@ -50,6 +49,7 @@ from qa_engine.application.review import decide, finding_from_json, recompute_su
 from qa_engine.application.serialize import iso
 from qa_engine.detectors.base import Stats
 from qa_engine.domain.model import CorrectionAction, DecisionAction, Finding
+from qa_engine.domain.paths import display_path
 from qa_engine.ports import (
     Clock,
     CorrectedBatchWriter,

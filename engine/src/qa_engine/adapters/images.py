@@ -12,12 +12,10 @@ import pypdfium2.raw as pdfium_c
 from numpy.typing import NDArray
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
+from qa_engine.domain.formats import PDF_SUFFIXES
 from qa_engine.domain.model import ColorMode
 from qa_engine.ports import LoadedPage, LoadError, as_u8
 
-IMAGE_SUFFIXES = {".tif", ".tiff", ".jpg", ".jpeg", ".png"}
-PDF_SUFFIXES = {".pdf"}
-SUPPORTED_SUFFIXES = IMAGE_SUFFIXES | PDF_SUFFIXES
 A4_SHORT_SIDE_MM = 210.0
 Image.MAX_IMAGE_PIXELS = 400_000_000
 

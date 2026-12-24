@@ -13,10 +13,8 @@ import sys
 from pathlib import Path, PurePath
 
 from qa_engine.adapters.metadata import sha256_of
+from qa_engine.domain.paths import EXTENDED, EXTENDED_UNC, display_path
 from qa_engine.ports import FileStamp
-
-EXTENDED = "\\\\?\\"
-EXTENDED_UNC = "\\\\?\\UNC\\"
 
 
 def extended_path(path: str) -> str:
@@ -31,15 +29,6 @@ def extended_path(path: str) -> str:
     if normalized.startswith("\\\\"):
         return EXTENDED_UNC + normalized[2:]
     return EXTENDED + normalized
-
-
-def display_path(path: str) -> str:
-    r"""Caminho para mostrar à pessoa, sem o prefixo ``\\?\``."""
-    if path.startswith(EXTENDED_UNC):
-        return "\\\\" + path[len(EXTENDED_UNC) :]
-    if path.startswith(EXTENDED):
-        return path[len(EXTENDED) :]
-    return path
 
 
 def _norm(path: PurePath | str, windows: bool) -> str:

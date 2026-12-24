@@ -16,6 +16,7 @@ from qa_engine.application.analyze import PageTask, analyze_page, oriented_view
 from qa_engine.application.bulk import is_automatic
 from qa_engine.application.corrections import transform
 from qa_engine.application.profile import Profile
+from qa_engine.application.services import PAGE_TOOLS
 from qa_engine.detectors import orientation
 from qa_engine.detectors.base import PageRaster
 from qa_engine.detectors.features import compute_features
@@ -164,7 +165,7 @@ def test_blank_page_is_never_classified(tmp_path: Path, test_profile: Profile) -
     classifier = Fixed(180, 0.99)
     path = save(tmp_path / "branca.tif", blank_150(9))
     task = PageTask(path, 0, (("orientation", params()),), 0.05)
-    result = analyze_page(task, classifier=classifier)
+    result = analyze_page(task, PAGE_TOOLS, classifier=classifier)
     assert classifier.calls == 0
     assert not result.observations["orientation"].eligible
 
@@ -188,7 +189,7 @@ def test_low_ink_page_is_classified_and_flags_from_the_review_threshold(
     def flag(angle: int, probability: float) -> object:
         classifier = Fixed(angle, probability)
         result = analyze_page(
-            PageTask(path, 0, (("orientation", params()),), 0.05), classifier=classifier
+            PageTask(path, 0, (("orientation", params()),), 0.05), PAGE_TOOLS, classifier=classifier
         )
         assert classifier.calls == 1
         obs = result.observations["orientation"]
@@ -236,9 +237,9 @@ def test_skew_is_measured_on_the_upright_view(tmp_path: Path) -> None:
     from qa_engine.detectors.registry import params_for
 
     rules = (("orientation", params()), ("skew", params_for("skew", None)))
-    with_view = analyze_page(PageTask(path, 0, rules, 0.05), classifier=Fixed(90, 0.95))
+    with_view = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=Fixed(90, 0.95))
     assert abs(with_view.observations["skew"].values["angle"] - 2.5) < 0.3
-    without = analyze_page(PageTask(path, 0, rules, 0.05), classifier=Fixed(0, 0.95))
+    without = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=Fixed(0, 0.95))
     assert abs(without.observations["skew"].values["angle"] - 2.5) > 1.0  # texto em pé: lixo
 
 
@@ -267,11 +268,11 @@ def test_strong_skew_also_classifies_the_straightened_view(tmp_path: Path) -> No
     rules = (("orientation", params()), ("skew", params_for("skew", None)))
     path = _skewed(tmp_path, 5.0)
     wrong_then_right = Sequence((180, 0.9), (0, 0.93))
-    result = analyze_page(PageTask(path, 0, rules, 0.05), classifier=wrong_then_right)
+    result = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=wrong_then_right)
     assert wrong_then_right.calls == 2
     assert result.observations["orientation"].values["angle"] == 0
     right_then_worse = Sequence((0, 0.77), (180, 0.58))
-    kept = analyze_page(PageTask(path, 0, rules, 0.05), classifier=right_then_worse)
+    kept = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=right_then_worse)
     assert kept.observations["orientation"].values["angle"] == 0
     # De pé, a inclinação medida antes de classificar é a que vale.
     assert abs(kept.observations["skew"].values["angle"] - 5.0) < 0.3
@@ -282,7 +283,7 @@ def test_mild_skew_classifies_once(tmp_path: Path) -> None:
 
     rules = (("orientation", params()), ("skew", params_for("skew", None)))
     once = Fixed(0, 0.95)
-    analyze_page(PageTask(_skewed(tmp_path, 1.0), 0, rules, 0.05), classifier=once)
+    analyze_page(PageTask(_skewed(tmp_path, 1.0), 0, rules, 0.05), PAGE_TOOLS, classifier=once)
     assert once.calls == 1
 
 
@@ -293,8 +294,8 @@ def test_other_rules_measure_the_original(tmp_path: Path) -> None:
     gray[:, :35] = 10  # borda preta à esquerda no arquivo
     path = save(tmp_path / "borda.tif", gray)
     rules = (("orientation", params()), ("black_borders", params_for("black_borders", None)))
-    a = analyze_page(PageTask(path, 0, rules, 0.05), classifier=Fixed(180, 0.95))
-    b = analyze_page(PageTask(path, 0, rules, 0.05), classifier=Fixed(0, 0.95))
+    a = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=Fixed(180, 0.95))
+    b = analyze_page(PageTask(path, 0, rules, 0.05), PAGE_TOOLS, classifier=Fixed(0, 0.95))
     assert a.observations["black_borders"].values == b.observations["black_borders"].values
     assert a.observations["orientation"].values["angle"] == 180
 

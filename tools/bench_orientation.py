@@ -106,10 +106,11 @@ def run_page(
 ) -> tuple[int, bool, bool, float | None]:
     """Roda a regra numa página: ``(ângulo detectado, revisão, incerta, confiança)``."""
     from qa_engine.application.analyze import PageTask, analyze_page
+    from qa_engine.application.services import PAGE_TOOLS
     from qa_engine.detectors import orientation
 
     task = PageTask(path, 0, ((orientation.ID, params),), 0.0, models)
-    result = analyze_page(task, classifier=classifier)
+    result = analyze_page(task, PAGE_TOOLS, classifier=classifier)
     if result.error is not None:
         raise RuntimeError(f"{path}: {result.error}")
     flag = orientation.DETECTOR.evaluate(result.observations[orientation.ID], {}, params)

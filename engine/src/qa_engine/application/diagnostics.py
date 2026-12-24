@@ -21,7 +21,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from qa_engine.adapters.logs import mask_paths
+from qa_engine.application.masking import mask_paths
 
 SEVERITIES = ("critical", "error", "warning")
 ORIGINS = ("engine", "worker", "startup", "client")

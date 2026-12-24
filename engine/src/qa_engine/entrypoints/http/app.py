@@ -51,6 +51,7 @@ from qa_engine.adapters.feedback import SqliteFeedbackStore
 from qa_engine.adapters.images import FileImageSource
 from qa_engine.adapters.local_folder import LocalFolderSource, is_within
 from qa_engine.adapters.metadata import PillowMetadataReader
+from qa_engine.adapters.numbering import SidecarNumberingReader
 from qa_engine.adapters.page_versions import FilePageVersionStore
 from qa_engine.adapters.shared_diagnostics import SharedDiagnosticsFolder
 from qa_engine.adapters.shared_reports import SharedReportsFolder
@@ -126,7 +127,7 @@ from qa_engine.application.review import (
     set_manual_numbering,
 )
 from qa_engine.application.serialize import analysis_json, finding_json, iso
-from qa_engine.application.services import run_analysis
+from qa_engine.application.services import PAGE_TOOLS, run_analysis
 from qa_engine.application.settings import ResolvedSettings, SettingsError, SettingsProblem
 from qa_engine.detectors import duplicate_page
 from qa_engine.detectors.registry import PAGE_DETECTORS
@@ -199,6 +200,7 @@ class Engine:
         self.corrections = ThreadPoolExecutor(max_workers=1, thread_name_prefix="corrections")
         self.images = FileImageSource()
         self.folder = LocalFolderSource()
+        self.numbering = SidecarNumberingReader()
         self.feedback = SqliteFeedbackStore(self.repo, settings.data_dir)
         self.shared = (
             SharedDiagnosticsFolder(settings.diagnostics_dir) if settings.diagnostics_dir else None
@@ -499,6 +501,7 @@ class Engine:
                 profile,
                 root,
                 final=analysis.final,
+                numbering_reader=self.numbering,
                 overrides=self.repo.numbering_overrides(batch_id),
                 manual_orders=_orders(self.repo.manual_orders(batch_id)),
             )
@@ -647,7 +650,7 @@ class Engine:
             reader,
             reader,
         )
-        result = analyze_page(task, self.images)
+        result = analyze_page(task, PAGE_TOOLS)
         source_file = complement_source(name)
         page_id = ids.page_id(batch_id, source_file, 0)
         sha = hashlib.sha256(data).hexdigest()
@@ -703,6 +706,7 @@ class Engine:
                 chosen,
                 self.repo.numbering_overrides(batch_id),
                 _orders(self.repo.manual_orders(batch_id)),
+                numbering_reader=self.numbering,
             )
             validate(new, "analysis.schema.json")
             self.repo.add_complement(
@@ -745,6 +749,7 @@ class Engine:
                 page_id,
                 self.repo.numbering_overrides(batch_id),
                 _orders(self.repo.manual_orders(batch_id)),
+                numbering_reader=self.numbering,
             )
             orders = self.repo.manual_orders(batch_id)
             if document_id in orders:
@@ -1733,7 +1738,9 @@ def create_app(
             else:
                 orders[document_id] = ManualOrder(tuple(order), reviewer, now)
         try:
-            new = set_manual_numbering(report, profile, row.root, overrides, orders)
+            new = set_manual_numbering(
+                report, profile, row.root, overrides, orders, numbering_reader=engine.numbering
+            )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         before = {p["id"]: p.get("numbering") or {} for p in report["pages"]}

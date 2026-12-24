@@ -10,9 +10,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from qa_engine.adapters.images import SUPPORTED_SUFFIXES
+from qa_engine.domain.formats import SIDECAR_NAME, SUPPORTED_SUFFIXES
 
-RESERVED = {"manifest.csv", "index.csv", "numbering.json"}
+RESERVED = {"manifest.csv", "index.csv", SIDECAR_NAME}
 _NUM_RE = re.compile(r"(\d+)")
 
 
