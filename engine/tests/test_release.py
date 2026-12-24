@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from collections.abc import Iterator
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from conftest import page_150, save
 from qa_engine.adapters.numbering import SidecarNumberingReader
-from qa_engine.application.analyze import BatchAnalysis
+from qa_engine.application.analyze import BatchAnalysis, release_due
 from qa_engine.application.contracts import validate
 from qa_engine.application.profile import Profile
 from qa_engine.application.release import merge_release
@@ -93,6 +94,32 @@ def test_first_process_is_released_without_cross_process_rules(
     assert doc1["reevaluate"] == sorted(new_in_doc1) and duplicate["id"] in doc1["reevaluate"]
     doc2 = next(d for d in merged["documents"] if d["name"] == "CX1/DOC2")
     assert "reevaluate" not in doc2  # ninguém tinha conferido o DOC2
+
+
+def test_releases_grow_with_the_box(tmp_path: Path, test_profile: Profile) -> None:
+    """C6: o começo sai processo a processo; depois, a cada 10% a mais de páginas."""
+    root = tmp_path / "lote"
+    page = save(root / "CX1/P001/0001.tif", page_150(1, 1)).read_bytes()
+    for i in range(2, 61):
+        folder = root / f"CX1/P{i:03d}"
+        folder.mkdir()
+        (folder / "0001.tif").write_bytes(page)
+    released: list[int] = []
+    final = run_analysis(
+        root, test_profile, workers=1, on_document=lambda a, _: released.append(len(a.documents))
+    )
+    assert len(final.documents) == 60
+    assert released[:3] == [1, 2, 3]
+    assert len(released) < 30
+    assert released == sorted(set(released))
+    gaps = [b - a for a, b in itertools.pairwise(released)]
+    assert max(gaps) <= 6  # nunca segura mais que 10% da caixa
+
+
+def test_first_releases_do_not_wait_for_a_big_first_process() -> None:
+    assert release_due(1, 100, 0)
+    assert release_due(2, 105, 100) and release_due(3, 109, 105)
+    assert not release_due(4, 115, 109) and release_due(5, 120, 109)
 
 
 def run_to_end(client: TestClient, batch_id: str, body: dict[str, Any]) -> dict[str, Any]:

@@ -15,6 +15,10 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 - **Busca de duplicadas mais rápida:** o veto pelo número da folha (números diferentes,
   lidos com confiança) vem antes da comparação alinhada, que é a parte cara. As
   sinalizações são as mesmas.
+- **Liberações que acompanham o tamanho da caixa:** os três primeiros processos saem um a
+  um; depois, uma liberação nova só quando as páginas prontas crescem 10%. Perto do fim de
+  uma caixa grande, os processos chegam em grupos, e a análise deixa de gastar tempo
+  remontando o relatório a cada processo.
 
 ## [1.3.0] — 2026-11-20
 

@@ -71,6 +71,16 @@ from qa_engine.ports import (
 
 ProgressCallback = Callable[[int, int], None]
 
+RELEASE_GROWTH = 1.1
+"""Libera de novo quando as páginas prontas passam deste múltiplo das da última liberação.
+
+Cada liberação remonta e regrava tudo o que já está pronto: liberar a cada processo custa o
+quadrado do tamanho da caixa (ADR-0018). Só contagem, nunca relógio: a mesma caixa libera
+sempre nos mesmos pontos.
+"""
+FIRST_RELEASES = 3
+"""As primeiras liberações saem processo a processo, seja qual for o tamanho deles."""
+
 
 @dataclass(frozen=True, slots=True)
 class PageTask:
@@ -359,7 +369,18 @@ class BatchAnalysis:
 
 
 DocumentCallback = Callable[[BatchAnalysis, str], None]
-"""Liberação por processo: relatório parcial e o documento que acabou de ficar pronto."""
+"""Liberação por processo: relatório parcial e o último documento que ficou pronto."""
+
+
+def release_due(documents: int, pages: int, released_pages: int) -> bool:
+    """Se é hora de liberar de novo, pela contagem do que está pronto.
+
+    Args:
+        documents: processos prontos.
+        pages: páginas dos processos prontos.
+        released_pages: páginas que estavam na última liberação (0 se não houve).
+    """
+    return documents <= FIRST_RELEASES or pages > released_pages * RELEASE_GROWTH
 
 
 def _content_key(files: Mapping[str, FileMetadata]) -> str:
@@ -475,9 +496,9 @@ def analyze_batch(
             abrir o lote). Ignorado se o perfil não tiver essa estação.
         models_dir: modelos embarcados (orientação). Sem eles, a regra ``orientation`` não
             classifica nenhuma página.
-        on_document: chamado a cada processo pronto (menos o último) com o relatório
-            parcial dos processos prontos e o identificador do que acabou de ficar pronto
-            (liberação por processo, ADR-0018). O retorno é a passada final.
+        on_document: chamado a cada liberação (:func:`release_due`) com o relatório parcial
+            dos processos prontos e o identificador do último que ficou pronto (liberação
+            por processo, ADR-0018). O retorno é a passada final.
     """
     name = name or root.name
     candidates = sorted(p for p in root.rglob("*") if p.is_file())
@@ -771,6 +792,7 @@ def analyze_batch(
         )
 
     ready: list[str] = []
+    released_pages = 0
     for position, (doc_name, rel, page_in_file, ok) in enumerate(plan):
         meta = file_meta[rel]
         pid = page_keys[f"{rel}#{page_in_file}"]
@@ -825,7 +847,12 @@ def analyze_batch(
         if last_of_doc:
             ready.append(doc_name)
             # Processo pronto: o conferente já pode abrir (o último sai na passada final).
-            if on_document is not None and position + 1 < len(plan):
+            if (
+                on_document is not None
+                and position + 1 < len(plan)
+                and release_due(len(ready), position + 1, released_pages)
+            ):
+                released_pages = position + 1
                 on_document(assemble(ready, final=False), doc_ids[doc_name])
 
     for layout in layouts:  # documento sem nenhuma página no plano

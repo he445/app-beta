@@ -13,10 +13,23 @@ fica pronto, e o resto da caixa é analisado enquanto ele trabalha (ADR-0018).
 - O processo fica pronto quando a última página dele é analisada. O último processo da
   caixa sai junto com a passada final.
 
+## Ritmo das liberações
+
+Cada liberação remonta e regrava tudo o que já está pronto. Para o custo não crescer com o
+quadrado da caixa, o motor libera:
+
+- os três primeiros processos, um a um;
+- daí em diante, quando as páginas prontas passam de 110% das que estavam na última
+  liberação (`RELEASE_GROWTH`).
+
+O começo da caixa continua saindo processo a processo; perto do fim de uma caixa grande, os
+processos chegam em grupos. A regra depende só de contagem, nunca de relógio: a mesma caixa
+libera sempre nos mesmos pontos.
+
 ## Relatório parcial
 
-A cada processo pronto, o motor monta o relatório **dos processos prontos** e o grava
-sem fechar o lote (`status` continua `processing`):
+A cada liberação, o motor monta o relatório **dos processos prontos** e o grava sem fechar
+o lote (`status` continua `processing`):
 
 - regras de página com a mediana das páginas já analisadas; com menos páginas elegíveis
   que `min_batch_size`, os limites absolutos de cada regra;

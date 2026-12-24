@@ -99,7 +99,7 @@ def run_analysis(
         progress: callback de progresso.
         fallback_station: estação das páginas cujo arquivo não identifica a digitalizadora.
         models_dir: modelos embarcados (orientação); sem eles, a orientação não é classificada.
-        on_document: liberação por processo (relatório parcial a cada processo pronto).
+        on_document: liberação por processo (relatório parcial a cada liberação).
     """
     executor = SerialExecutor() if workers == 1 else ProcessPoolExecutor(workers)
     return analyze_batch(
