@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import time
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import yaml
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from conftest import page_150, save
@@ -25,8 +28,12 @@ from qa_engine.application.diagnostics import record_from_page_failure
 from qa_engine.application.profile import Profile
 from qa_engine.application.serialize import analysis_json
 from qa_engine.application.services import run_analysis
+from qa_engine.entrypoints.http.app import INTERRUPTED, create_app
+from qa_engine.entrypoints.http.settings import Settings
 from qa_engine.ports import LoadError, PageTooLargeError, TooManyCrashesError
 
+TOKEN = "segredo-de-teste"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
 SECRET = "texto lido da folha: Fulano de Tal"
 
 
@@ -253,3 +260,97 @@ def test_crashed_page_is_flagged_and_kept_out_of_the_delivery(
     validate(report, "analysis.schema.json")
     [finding] = [f for f in report["findings"] if f["rule"] == "corrupted_file"]
     assert "a análise falhou nesta página" in finding["message"]
+
+
+# C1: correção em lote interrompida ----------------------------------------------------
+
+
+@pytest.fixture
+def desktop(tmp_path: Path, full_profile_path: Path) -> Settings:
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    data = yaml.safe_load(full_profile_path.read_text("utf-8"))
+    data.update({"id": "test", "resolution": {"min_dpi": 150}})
+    (profiles / "test.yaml").write_text(yaml.safe_dump(data, allow_unicode=True), "utf-8")
+    return Settings(
+        data_dir=tmp_path / "data",
+        profiles_dir=profiles,
+        api_token=TOKEN,
+        cors_origins=(),
+        retention_hours=24,
+        max_upload_mb=50,
+        workers=1,
+        mode="desktop",
+        output_dir=tmp_path / "saida",
+        reports_dir=tmp_path / "rede",
+        batch_settle_seconds=0,
+    )
+
+
+def ok(response: Any, status: int = 200) -> Any:
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def open_box(client: TestClient, root: Path) -> str:
+    body = {"path": str(root), "profile_id": "test"}
+    return str(ok(client.post("/local-batches", json=body, headers=AUTH), 202)["id"])
+
+
+def until(client: TestClient, url: str, *statuses: str) -> dict[str, Any]:
+    for _ in range(600):
+        data: dict[str, Any] = client.get(url, headers=AUTH).json()
+        if data["status"] in statuses:
+            return data
+        time.sleep(0.05)
+    raise AssertionError(f"{url} não chegou a {statuses}: {data}")
+
+
+def test_interrupted_bulk_correction_frees_the_box_on_reopen(
+    desktop: Settings, correction_batch: Path
+) -> None:
+    app = create_app(desktop)
+    with TestClient(app) as client:
+        batch_id = open_box(client, correction_batch)
+        until(client, f"/batches/{batch_id}", "analyzed")
+        report = ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))
+        first = report["findings"][0]
+        decision = {"action": "approve", "reviewer": "g1"}
+        ok(client.post(f"/findings/{first['id']}/decision", json=decision, headers=AUTH))
+        for op_id, state in (("op-1", "running"), ("op-2", "queued")):
+            app.state.engine.repo.create_operation(
+                {
+                    "id": op_id,
+                    "batch_id": batch_id,
+                    "scope": {"kind": "batch", "id": batch_id},
+                    "status": state,
+                    "progress": {"done": 3, "total": 9, "current": "CX1/DOC1 · p. 4"},
+                    "reviewer": "g1",
+                    "started_at": "2026-12-24T10:00:00Z",
+                }
+            )
+        body = {"scope": "batch", "reviewer": "g1"}
+        url = f"/batches/{batch_id}/bulk-corrections"
+        stuck = client.post(url, json=body, headers=AUTH)
+        assert stuck.is_client_error and "em andamento" in stuck.text
+
+    with TestClient(create_app(desktop)) as client:
+        for op_id in ("op-1", "op-2"):
+            op = ok(client.get(f"/bulk-corrections/{op_id}", headers=AUTH))
+            validate(op, "bulk-correction.schema.json")
+            assert (op["status"], op["error"]) == ("failed", INTERRUPTED)
+            assert op["finished_at"]
+        kept = ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))["findings"]
+        assert next(f for f in kept if f["id"] == first["id"])["decision"]["action"] == "approve"
+
+        started = ok(client.post(url, json=body, headers=AUTH), 202)
+        until(client, f"/bulk-corrections/{started['id']}", "applied")
+        report = ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))
+        for finding in report["findings"]:
+            if not finding.get("decision"):
+                url = f"/findings/{finding['id']}/decision"
+                ok(client.post(url, json=decision, headers=AUTH))
+        saved = client.post(
+            f"/batches/{batch_id}/corrected-batch", json={"reviewer": "g1"}, headers=AUTH
+        )
+        assert saved.status_code == 201, saved.text

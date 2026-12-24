@@ -131,6 +131,7 @@ from qa_engine.application.review import (
     baselines_from_json,
     baselines_json,
     finding_from_json,
+    recompute_summary,
     set_manual_numbering,
 )
 from qa_engine.application.serialize import analysis_json, finding_json, iso
@@ -252,6 +253,32 @@ class Engine:
         self._next_backup_try: datetime | None = None
         self._backup_lock = threading.Lock()
         self._last_heartbeat: datetime | None = None
+
+    def recover_jobs(self) -> None:
+        """Ao abrir: resolve o que o programa deixou pela metade quando fechou (ADR-0036).
+
+        Nada aqui impede o programa de abrir: o que falhar vira registro no diagnóstico.
+        """
+        try:
+            self._close_interrupted_operations()
+        except Exception as exc:
+            log.exception("falha ao retomar os trabalhos interrompidos")
+            self.record_error(exc, "startup", "retomada ao abrir", None, "critical")
+
+    def _close_interrupted_operations(self) -> None:
+        """Correção em lote interrompida vira falha, com o motivo; as decisões dela ficam."""
+        for batch_id in self.repo.fail_interrupted_operations(iso(self.now()), INTERRUPTED):
+            log.warning("correção em lote do lote %s interrompida: marcada como falha", batch_id)
+            try:
+                # O painel só era recalculado no fim da operação.
+                report = self.repo.get_report(batch_id)
+                row = self.repo.get_batch(batch_id)
+                if report is not None and row is not None:
+                    profile = self.batch_profile(batch_id, row.profile_id)
+                    self.repo.set_summary(batch_id, recompute_summary(report, profile))
+            except Exception as exc:
+                log.exception("painel do lote %s não recalculado", batch_id)
+                self.record_error(exc, "startup", "retomada ao abrir", batch_id, "warning")
 
     def start_maintenance(self) -> None:
         """A cada minuto: renova as travas das caixas e faz a cópia diária do banco.
@@ -994,6 +1021,8 @@ class Engine:
             self.release_box_locks(batch_id)
 
 
+INTERRUPTED = "o programa fechou no meio da correção; confira e corrija o resto"
+"""Motivo da operação em lote que o programa não terminou."""
 HEARTBEAT_EVERY = timedelta(hours=1)
 """A versão desta máquina é regravada na pasta compartilhada a cada hora."""
 MAX_PAGE_FAILURES = 50
@@ -1088,6 +1117,7 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         engine.purge()
         engine.ingest_crashes()
+        engine.recover_jobs()
         engine.start_maintenance()
         yield
         engine.stop_maintenance()

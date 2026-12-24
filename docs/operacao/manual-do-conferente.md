@@ -125,6 +125,13 @@ sabe conferir uma caixa.
   da rede não está configurada ou está fora do ar. Avise a TI; você pode continuar.
 - **Faixa "A caixa … foi assumida por …"**: outra pessoa assumiu essa caixa noutra
   máquina. Pare e combine com ela quem termina.
+- **O programa fechou no meio de um "Corrigir tudo"** (queda de luz, reinício do
+  Windows): ao abrir de novo aparece "a operação falhou: o programa fechou no meio da
+  correção; confira e corrija o resto". O que já estava corrigido fica. Clique em
+  **Corrigir tudo** outra vez para o resto e confira.
+- **"A análise falhou nesta página":** o programa não conseguiu verificar essa folha. O
+  arquivo pode estar bom: abra a página, olhe e decida. Não mande redigitalizar só por
+  causa dessa mensagem.
 - **Errou uma decisão:** **Ctrl+Z** na Revisão, ou volte à sinalização e decida de novo.
 
 ## Quando pedir ajuda

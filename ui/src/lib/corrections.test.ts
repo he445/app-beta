@@ -254,6 +254,10 @@ describe("Decidir semelhantes e Corrigir pasta (ADR-0024)", () => {
     expect(
       operationSummary(op("applied", 2, 2, { action: "source_defect", note: "papel manchado", include_missing: true, result: result(220) })),
     ).toBe("Caixa: 220 sinalização(ões) como defeito de origem, com as páginas faltando. Ressalva: “papel manchado”.");
+    // O programa fechou no meio (ADR-0036): o motivo gravado pelo motor aparece na tela.
+    const reason = "o programa fechou no meio da correção; confira e corrija o resto";
+    expect(operationSummary(op("failed", 3, 9, { error: reason }))).toBe(`Caixa: a operação falhou. ${reason}`);
+    expect(lastShown([op("failed", 3, 9, { error: reason })])?.error).toBe(reason);
     expect(progressView(op("running", 1, 12, { action: "source_defect" })).title).toBe("Decidindo: processo 1 de 12");
   });
 });

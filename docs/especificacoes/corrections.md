@@ -57,6 +57,10 @@ página não interrompe as outras: ela volta como `failed`.
 
 Só uma operação por lote pode estar em andamento (`409` para a segunda).
 
+Programa fechado no meio: ao abrir, a operação `queued` ou `running` vira `failed`, com o
+motivo e o horário. As decisões já gravadas ficam, e outra operação pode começar
+([ADR-0036](../adr/0036-retomada-e-falha-isolada-por-pagina.md)).
+
 **Com a caixa em análise** (liberação por processo), a operação vale para os processos
 já prontos: o documento pedido tem de estar pronto (`409` se ainda está em análise), e o
 escopo de lote inteiro volta com `partial: true`. As decisões entram como as individuais

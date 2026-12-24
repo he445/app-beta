@@ -39,6 +39,7 @@ import {
   documentMarks,
   hasChanges,
   mergeApplied,
+  operationSummary,
   saveState,
   skippedText,
   unsavedOperations,
@@ -403,6 +404,12 @@ function DocumentSequence({
           {lastOp.scope.kind === "batch" ? "Corrigir tudo" : "Corrigir pasta"}:{" "}
           {lastOp.result.applied_total ? appliedText(lastOp.result.applied_by_rule) : "nada automático para corrigir"}.
           {skippedText(lastOp, targets) && <> Não corrigido automaticamente: {skippedText(lastOp, targets)}.</>}
+        </p>
+      )}
+
+      {lastOp?.status === "failed" && (
+        <p className="warning" role="status">
+          {operationSummary(lastOp, lastOp.scope.kind === "document" ? document.name : undefined)}
         </p>
       )}
 

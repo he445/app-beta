@@ -409,6 +409,29 @@ class SqliteRepository:
                 (*values, operation_id),
             )
 
+    def fail_interrupted_operations(self, at: str, error: str) -> list[str]:
+        """Marca como falhas as operações que o programa não terminou.
+
+        As decisões que elas já gravaram continuam valendo.
+
+        Args:
+            at: horário gravado como fim da operação.
+            error: motivo mostrado na tela.
+
+        Returns:
+            Lotes que tinham operação interrompida.
+        """
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT DISTINCT batch_id FROM operations WHERE status IN ('queued', 'running')"
+            ).fetchall()
+            c.execute(
+                "UPDATE operations SET status = 'failed', current = NULL, finished_at = ?, "
+                "error = ? WHERE status IN ('queued', 'running')",
+                (at, error),
+            )
+        return [row["batch_id"] for row in rows]
+
     def get_operation(self, operation_id: str) -> dict[str, Any] | None:
         """Operação no formato de ``bulk-correction.schema.json``."""
         row = self._one("SELECT * FROM operations WHERE id = ?", (operation_id,))

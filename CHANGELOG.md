@@ -8,6 +8,9 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ### Corrigido
 
+- **"Corrigir tudo" interrompido não prende mais a caixa:** se o programa fecha no meio,
+  ao abrir de novo a operação aparece como falha, com o motivo (também na Sequência); o que
+  já estava decidido fica, e dá para corrigir o resto e salvar.
 - **Uma página com problema não derruba mais a caixa:** se a análise de uma folha falha, a
   caixa termina e só aquela folha sai sinalizada, como crítica: "a análise falhou nesta
   página", com pedido de conferência humana. Não pede redigitalização, não conta como
