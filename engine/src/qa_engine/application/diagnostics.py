@@ -96,6 +96,40 @@ def record_from_exception(
     }
 
 
+def record_from_page_failure(
+    kind: str,
+    location: str,
+    stack: str,
+    *,
+    version: str,
+    user: str | None,
+    batch_id: str,
+    page_id: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Registro de uma página que não foi analisada.
+
+    Leva o tipo do erro e o ponto do código. A mensagem da exceção fica de fora porque pode
+    trazer texto lido da página.
+    """
+    message = "a análise falhou nesta página"
+    return {
+        "id": str(uuid.uuid4()),
+        "signature": signature(kind, location, message),
+        "at": (now or datetime.now(tz=UTC)).isoformat().replace("+00:00", "Z"),
+        **system_info(version, user),
+        "severity": "error",
+        "origin": "worker",
+        "kind": kind,
+        "location": location,
+        "message": message,
+        "stack": stack[:MAX_STACK],
+        "where": "análise da página",
+        "batch_id": batch_id,
+        "page_id": page_id,
+    }
+
+
 def record_from_client(
     body: Mapping[str, Any], *, version: str, user: str | None, now: datetime | None = None
 ) -> dict[str, Any]:

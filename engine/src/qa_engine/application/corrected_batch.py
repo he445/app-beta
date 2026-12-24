@@ -12,10 +12,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
-from qa_engine.application.bulk import RESCAN_RULES
+from qa_engine.application.bulk import needs_rescan
 from qa_engine.application.complements import is_complement
 from qa_engine.application.corrections import CANONICAL_ORDER, describe_correction
 from qa_engine.application.review import finding_from_json
+from qa_engine.detectors.corrupted_file import is_analysis_failure
 from qa_engine.domain.model import CorrectionAction, CorrectionClass, DecisionAction
 
 PDF_RASTER_DPI = 300.0
@@ -23,6 +24,7 @@ PDF_RASTER_DPI = 300.0
 
 REMOVAL_REASON = {"blank_page": "em branco", "duplicate_page": "duplicada"}
 NOT_LOADED_REASON = "arquivo ilegível: precisa redigitalizar"
+NOT_ANALYZED_REASON = "página não analisada: o programa não conseguiu abrir a imagem"
 
 
 def raster_dpi(page: Mapping[str, Any]) -> float | None:
@@ -149,15 +151,13 @@ def build_plan(
             rescan = [
                 {"finding_id": f["id"], "rule": f["rule"], "text": f["message"]}
                 for f in found
-                if _is_pending(f)
-                and (
-                    f["rule"] in RESCAN_RULES
-                    or f["correction"]["kind"] == CorrectionClass.PHYSICAL.value
-                )
+                if _is_pending(f) and needs_rescan(f)
             ]
             status, reason = "exported", None
             if not page["loaded"]:
-                status, reason = "not_exported", NOT_LOADED_REASON
+                failed = any(is_analysis_failure(f) for f in found)
+                status = "not_exported"
+                reason = NOT_ANALYZED_REASON if failed else NOT_LOADED_REASON
             elif removal is not None:
                 status = "removed"
                 reason = REMOVAL_REASON.get(removal["rule"], removal["message"])
@@ -293,11 +293,7 @@ def build_plan(
         "can_save": not blockers,
         "blockers": blockers,
         "pending_critical": sum(f["severity"] == "critical" for f in pending),
-        "pending_rescan": sum(
-            f["rule"] in RESCAN_RULES or f["correction"]["kind"] == CorrectionClass.PHYSICAL.value
-            for f in pending
-            if f["rule"] != "missing_page"
-        ),
+        "pending_rescan": sum(needs_rescan(f) for f in pending if f["rule"] != "missing_page"),
         "unsaved_operations": [op["id"] for op in operations if op["status"] == "applied"],
         "documents": documents,
     }

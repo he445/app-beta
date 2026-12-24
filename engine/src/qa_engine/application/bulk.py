@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from qa_engine.application.corrections import IMAGE_ACTIONS
+from qa_engine.detectors.corrupted_file import is_analysis_failure
 from qa_engine.domain.model import CorrectionAction, CorrectionClass
 
 AUTO_ACTIONS = frozenset({*IMAGE_ACTIONS, CorrectionAction.REMOVE_PAGE, CorrectionAction.REORDER})
@@ -27,6 +28,16 @@ RESCAN_RULES = frozenset(
     {"blur", "low_resolution", "corrupted_file", "cropped_content", "truncated_image"}
 )
 """Defeitos cuja única correção é redigitalizar (inclui regras ainda não implementadas)."""
+
+
+def needs_rescan(finding: Mapping[str, Any]) -> bool:
+    """Se a única saída é redigitalizar (página que o programa não analisou não conta)."""
+    if is_analysis_failure(finding):
+        return False
+    return bool(
+        finding["rule"] in RESCAN_RULES
+        or finding["correction"]["kind"] == CorrectionClass.PHYSICAL.value
+    )
 
 
 class SkipCategory:
@@ -84,7 +95,7 @@ def skip_reason(finding: Mapping[str, Any]) -> tuple[str, str]:
             "Página faltando: exige aprovação manual (retrabalho, defeito de origem ou "
             "aprovar mesmo assim).",
         )
-    if finding["rule"] in RESCAN_RULES or correction["kind"] == CorrectionClass.PHYSICAL.value:
+    if needs_rescan(finding):
         return (
             SkipCategory.NEEDS_RESCAN,
             f"Precisa redigitalizar: {correction['description']}",

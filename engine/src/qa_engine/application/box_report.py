@@ -12,6 +12,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from qa_engine.detectors.corrupted_file import is_analysis_failure
+
 ILLEGIBLE_RULES = frozenset({"corrupted_file"})
 """Página ilegível de fato: o arquivo não abre ou não se lê."""
 TYPED_DEFECTS: dict[str, str] = {
@@ -108,6 +110,7 @@ def process_entry(report: Mapping[str, Any], doc: Mapping[str, Any]) -> dict[str
     missing: list[str] = []
     missing_count = 0
     illegible: dict[str, dict[str, Any]] = {}
+    not_analyzed = False
     typed: dict[str, dict[str, dict[str, Any]]] = {rule: {} for rule in TYPED_DEFECTS}
     for finding in report["findings"]:
         action = (finding.get("decision") or {}).get("action")
@@ -118,6 +121,8 @@ def process_entry(report: Mapping[str, Any], doc: Mapping[str, Any]) -> dict[str
             folios = [str(m) for m in finding["correction"].get("params", {}).get("missing", [])]
             missing += folios
             missing_count += len(folios) or 1
+        elif is_analysis_failure(finding):
+            not_analyzed = not_analyzed or target in position
         elif finding["rule"] in LEGIBILITY_RULES and target in position:
             bucket = illegible if finding["rule"] in ILLEGIBLE_RULES else typed[finding["rule"]]
             if target not in bucket:
@@ -140,7 +145,7 @@ def process_entry(report: Mapping[str, Any], doc: Mapping[str, Any]) -> dict[str
         "missing": {"count": missing_count, "folios": missing},
         "illegible": {"count": len(listed), "pages": listed},
         "defects": defects,
-        "clean": missing_count == 0 and not listed and not defects,
+        "clean": missing_count == 0 and not listed and not defects and not not_analyzed,
     }
 
 
@@ -190,11 +195,26 @@ def build_box_report(
     }
 
 
+def _only_not_analyzed(process: Mapping[str, Any]) -> bool:
+    """Processo com pendência que não é folha faltando, ilegível nem defeito de imagem.
+
+    Só acontece com página não analisada confirmada pelo conferente: o contrato do
+    relatório não tem um campo para ela, e ela não é "ilegível" (ADR-0030, ADR-0036).
+    """
+    return not (
+        process["clean"]
+        or process["missing"]["count"]
+        or process["illegible"]["count"]
+        or process.get("defects")
+    )
+
+
 def pendencies_key(box_report: Mapping[str, Any]) -> str:
     """O que muda o relatório: as pendências de cada processo (não a data nem o conferente)."""
     return json.dumps(
         [
             [p["number"], p["missing"], p["illegible"], p["pages"], p.get("defects", [])]
+            + (["não analisada"] if _only_not_analyzed(p) else [])
             for p in box_report["processes"]
         ],
         sort_keys=True,
@@ -206,6 +226,8 @@ def process_lines(process: Mapping[str, Any]) -> list[str]:
     """As linhas de um processo, como saem no PDF."""
     if process["clean"]:
         return ["Nenhuma pendência"]
+    if _only_not_analyzed(process):
+        return ["Página que o programa não analisou, confirmada na conferência (findings.csv)"]
     lines = []
     missing = process["missing"]
     if missing["count"]:

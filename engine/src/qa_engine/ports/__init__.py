@@ -28,6 +28,21 @@ class LoadError(Exception):
     """Falha ao decodificar um arquivo ou uma página (vira ``corrupted_file``)."""
 
 
+MAX_ENLARGED_PIXELS = 100_000_000
+"""Teto da imagem de análise quando ela é **ampliada** (cerca de 2 x 1,4 m a 150 dpi).
+
+Uma tira de 3000 x 5 pixels sem DPI é tomada por uma folha A4 de 5 pixels de largura: a
+ampliação daria 744.000 x 1.240 pixels e quase 10 GB de memória.
+"""
+
+
+class PageTooLargeError(Exception):
+    """A página, na escala de análise, não cabe na memória.
+
+    Não é :class:`LoadError`: o arquivo abre; quem não consegue medir é o programa.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class LoadedPage:
     """Página decodificada, já reduzida para análise."""

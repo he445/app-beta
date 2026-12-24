@@ -6,6 +6,17 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Uma página com problema não derruba mais a caixa:** se a análise de uma folha falha, a
+  caixa termina e só aquela folha sai sinalizada, como crítica: "a análise falhou nesta
+  página", com pedido de conferência humana. Não pede redigitalização, não conta como
+  ilegível no relatório da caixa e a folha continua na entrega se a imagem abre. O
+  diagnóstico registra o tipo do erro, sem conteúdo
+  ([ADR-0036](docs/adr/0036-retomada-e-falha-isolada-por-pagina.md)).
+- **Imagem sem DPI e com um lado de poucos pixels** não ocupa mais gigabytes de memória na
+  análise nem ao ser girada.
+
 ### Alterado
 
 - **Camada de aplicação sem importar adaptadores:** formatos aceitos e exibição de

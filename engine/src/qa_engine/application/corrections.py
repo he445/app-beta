@@ -32,7 +32,7 @@ from qa_engine.domain.model import (
     Finding,
     TargetKind,
 )
-from qa_engine.ports import PageVersionStore, as_u8
+from qa_engine.ports import MAX_ENLARGED_PIXELS, PageVersionStore, as_u8
 
 IMAGE_ACTIONS = {
     CorrectionAction.DESKEW,
@@ -133,11 +133,14 @@ def reanalyze(
 ) -> tuple[str, ...]:
     """Regras de página que ainda disparam numa imagem corrigida.
 
-    Usa os parâmetros da estação da página, como na análise.
+    Usa os parâmetros da estação da página, como na análise. A página que a análise não
+    soube medir por ser grande demais ampliada também não é medida aqui: nada a informar.
     """
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     scale = ANALYSIS_DPI / dpi if dpi else 1240 / min(gray.shape)
     size = (max(1, round(gray.shape[1] * scale)), max(1, round(gray.shape[0] * scale)))
+    if scale > 1 and size[0] * size[1] > MAX_ENLARGED_PIXELS:
+        return ()
     small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     raster = PageRaster(small, scale, dpi)
     features = compute_features(small)

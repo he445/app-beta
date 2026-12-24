@@ -14,7 +14,13 @@ from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from qa_engine.domain.formats import PDF_SUFFIXES
 from qa_engine.domain.model import ColorMode
-from qa_engine.ports import LoadedPage, LoadError, as_u8
+from qa_engine.ports import (
+    MAX_ENLARGED_PIXELS,
+    LoadedPage,
+    LoadError,
+    PageTooLargeError,
+    as_u8,
+)
 
 A4_SHORT_SIDE_MM = 210.0
 Image.MAX_IMAGE_PIXELS = 400_000_000
@@ -40,6 +46,8 @@ def _reduce(gray: NDArray[np.uint8], scale: float) -> NDArray[np.uint8]:
     interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
     h, w = gray.shape
     size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    if scale > 1 and size[0] * size[1] > MAX_ENLARGED_PIXELS:
+        raise PageTooLargeError("a imagem ampliada para análise não cabe na memória")
     return as_u8(cv2.resize(gray, size, interpolation=interp))
 
 

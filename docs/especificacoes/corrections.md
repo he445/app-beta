@@ -47,6 +47,7 @@ para cada sinalização sem decisão no escopo:
                          precisa redigitalizar; vai para a ordem de retrabalho
         manual         → o resto (duplicata nunca é removida automaticamente)
 REDIGITALIZAR = {blur, low_resolution, corrupted_file, cropped_content, truncated_image}
+                exceto corrupted_file com params.analysis_failed: vai para "manual"
 ```
 
 Unidades de progresso, na ordem dos documentos e das páginas: uma por página com

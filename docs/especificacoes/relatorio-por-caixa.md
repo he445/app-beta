@@ -35,6 +35,12 @@ nas pastas.
     e contavam esses defeitos em "ilegíveis".
   - **Nenhuma pendência.**
 
+Página que o programa não analisou ("a análise falhou nesta página",
+[ADR-0036](../adr/0036-retomada-e-falha-isolada-por-pagina.md)) não é ilegível. Confirmada
+como retrabalho ou defeito de origem, deixa o processo pendente: se ele não tem outra
+pendência, sai a linha "Página que o programa não analisou"; se tem, a página fica só no
+`findings.csv` e na tela de Revisão.
+
 Número de folha ilegível com a página boa (`numbering_review`) não entra. Aprovar
 ("falso positivo") também não.
 

@@ -58,7 +58,13 @@ from qa_engine.adapters.shared_reports import SharedReportsFolder
 from qa_engine.adapters.sqlite import SqliteRepository
 from qa_engine.adapters.system import SystemClock, total_memory_mb
 from qa_engine.application.admin import AttemptLimiter, verify_token
-from qa_engine.application.analyze import BatchAnalysis, PageTask, analyze_page, evaluate_page
+from qa_engine.application.analyze import (
+    BatchAnalysis,
+    PageFailure,
+    PageTask,
+    analyze_page_safely,
+    evaluate_page,
+)
 from qa_engine.application.beta import metrics_for
 from qa_engine.application.box_lock import (
     RENEW_SECONDS,
@@ -102,6 +108,7 @@ from qa_engine.application.diagnostics import (
     record_from_client,
     record_from_crash_file,
     record_from_exception,
+    record_from_page_failure,
 )
 from qa_engine.application.diagnostics import summary as diagnostics_summary
 from qa_engine.application.exports import findings_csv, metadata_csv, rework_csv
@@ -424,6 +431,20 @@ class Engine:
             )
         )
 
+    def record_page_failure(self, batch_id: str, page_id: str, failure: PageFailure) -> None:
+        """Registra uma página que não foi analisada (tipo e ponto do erro, sem conteúdo)."""
+        self.record(
+            record_from_page_failure(
+                failure.kind,
+                failure.location,
+                failure.stack,
+                version=__version__,
+                user=os_user() if self.settings.mode == "desktop" else None,
+                batch_id=batch_id,
+                page_id=page_id,
+            )
+        )
+
     def ingest_crashes(self) -> None:
         """Lê os arquivos de queda da abertura e os registra uma vez (o id vem do nome)."""
         folder = self.settings.data_dir / "logs"
@@ -650,9 +671,11 @@ class Engine:
             reader,
             reader,
         )
-        result = analyze_page(task, PAGE_TOOLS)
+        result = analyze_page_safely(task, PAGE_TOOLS)
         source_file = complement_source(name)
         page_id = ids.page_id(batch_id, source_file, 0)
+        if result.failure is not None:
+            self.record_page_failure(batch_id, page_id, result.failure)
         sha = hashlib.sha256(data).hexdigest()
         page = {
             "id": page_id,
@@ -665,7 +688,7 @@ class Engine:
             "dpi": result.dpi,
             "color_mode": result.color_mode.value if result.color_mode else None,
             "sha256": sha,
-            "loaded": result.error is None,
+            "loaded": result.readable,
             "station": station.location if station is not None else "não identificada",
             "station_id": station_id,
         }
@@ -915,6 +938,15 @@ class Engine:
 
         Lote local: antes, espera a pasta parar de mudar e tira o retrato dos arquivos.
         """
+        failures = 0
+
+        def page_failed(page_id: str, failure: PageFailure) -> None:
+            nonlocal failures
+            failures += 1
+            log.warning("análise da página %s falhou: %s", page_id, failure.kind)
+            if failures <= MAX_PAGE_FAILURES:
+                self.record_page_failure(batch_id, page_id, failure)
+
         try:
             work = self.batch_dir(batch_id)
             work.mkdir(parents=True, exist_ok=True)
@@ -944,6 +976,7 @@ class Engine:
                 fallback_station=station_id or self.settings.default_station,
                 models_dir=self.settings.models_dir if self.models.checked else None,
                 on_document=lambda partial, _doc: self.release(batch_id, root, profile, partial),
+                on_page_failure=page_failed,
             )
             (self.batch_dir(batch_id) / "baselines.json").write_text(
                 json.dumps(baselines_json(analysis.baselines)), encoding="utf-8"
@@ -963,6 +996,9 @@ class Engine:
 
 HEARTBEAT_EVERY = timedelta(hours=1)
 """A versão desta máquina é regravada na pasta compartilhada a cada hora."""
+MAX_PAGE_FAILURES = 50
+"""Páginas com falha registradas no diagnóstico por análise: a mesma causa em todas as folhas
+não pode encher a pasta compartilhada. Cada página continua sinalizada no lote."""
 CONFIG_SUMMARY = "configuracao.json"
 """Resumo de configuração gravado na pasta de trabalho de cada lote e no lote corrigido."""
 THUMB_WIDTH = 256

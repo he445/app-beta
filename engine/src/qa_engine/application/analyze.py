@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import traceback
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -14,7 +15,9 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from qa_engine.application.diagnostics import code_location
 from qa_engine.application.layout import RESERVED, DocumentLayout, discover, read_manifest
+from qa_engine.application.masking import mask_paths
 from qa_engine.application.metadata import MetadataField, document_metadata, match_station
 from qa_engine.application.numbering_image import ImageNumberingReader
 from qa_engine.application.profile import NumberingImageConfig, Profile
@@ -41,6 +44,7 @@ from qa_engine.detectors.registry import PAGE_DETECTORS, manifest, params_for
 from qa_engine.domain import ids
 from qa_engine.domain.formats import LOSSY_COMPRESSIONS, SIDECAR_NAME, SUPPORTED_SUFFIXES
 from qa_engine.domain.model import (
+    ColorMode,
     Document,
     DocumentState,
     Finding,
@@ -99,6 +103,19 @@ class PageTask:
 
 
 @dataclass(frozen=True, slots=True)
+class PageFailure:
+    """O que o diagnóstico guarda de uma análise que falhou: sem mensagem nem conteúdo.
+
+    A mensagem de uma exceção pode trazer texto lido da página; o tipo e o ponto do código
+    bastam para achar o defeito.
+    """
+
+    kind: str
+    location: str
+    stack: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class PageResult:
     """Resultado de :func:`analyze_page`."""
 
@@ -118,6 +135,13 @@ class PageResult:
     """Algum escrito com tinta na região da numeração (mesmo ilegível)."""
     faint: bool = False
     """Só traço fraco, sem tinta, na numeração ou nos cantos: branca vai para revisão."""
+    failure: PageFailure | None = None
+    """A análise falhou (defeito do programa, não do arquivo)."""
+
+    @property
+    def readable(self) -> bool:
+        """A imagem abre: a página vai para o lote corrigido mesmo sem ter sido analisada."""
+        return self.error is None or (self.failure is not None and self.width_px > 0)
 
 
 class PageTools(Protocol):
@@ -310,6 +334,38 @@ def analyze_page(
     )
 
 
+def analyze_page_safely(task: PageTask, tools: PageTools) -> PageResult:
+    """:func:`analyze_page` que nunca derruba o lote: a falha vira resultado da página.
+
+    Sem isto, uma única página que o programa não sabe medir perderia a análise da caixa
+    inteira (ADR-0036). A página continua no lote corrigido se a imagem abre.
+    """
+    try:
+        return analyze_page(task, tools)
+    except Exception as exc:
+        failure = PageFailure(
+            type(exc).__name__,
+            code_location(exc),
+            mask_paths("".join(traceback.format_tb(exc.__traceback__))),
+        )
+    try:
+        original = tools.images.load_original(task.path, task.page_in_file)
+    except Exception:  # nem a imagem original abre: a página fica fora do lote corrigido
+        return PageResult(error=corrupted_file.ANALYSIS_FAILED, failure=failure)
+    if original.ndim == 3:
+        mode = ColorMode.RGB
+    else:
+        bilevel = bool(((original == 0) | (original == 255)).all())
+        mode = ColorMode.BILEVEL if bilevel else ColorMode.GRAY
+    return PageResult(
+        width_px=int(original.shape[1]),
+        height_px=int(original.shape[0]),
+        color_mode=mode,
+        error=corrupted_file.ANALYSIS_FAILED,
+        failure=failure,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class BatchSummary:
     """Painel do lote (tela 3)."""
@@ -370,6 +426,8 @@ class BatchAnalysis:
 
 DocumentCallback = Callable[[BatchAnalysis, str], None]
 """Liberação por processo: relatório parcial e o último documento que ficou pronto."""
+PageFailureCallback = Callable[[str, PageFailure], None]
+"""Página que o programa não conseguiu analisar (identificador e o que registrar)."""
 
 
 def release_due(documents: int, pages: int, released_pages: int) -> bool:
@@ -475,6 +533,7 @@ def analyze_batch(
     fallback_station: str | None = None,
     models_dir: Path | None = None,
     on_document: DocumentCallback | None = None,
+    on_page_failure: PageFailureCallback | None = None,
 ) -> BatchAnalysis:
     """Analisa um lote local: página, documento e lote, nessa ordem.
 
@@ -499,6 +558,7 @@ def analyze_batch(
         on_document: chamado a cada liberação (:func:`release_due`) com o relatório parcial
             dos processos prontos e o identificador do último que ficou pronto (liberação
             por processo, ADR-0018). O retorno é a passada final.
+        on_page_failure: chamado para cada página cuja análise falhou, para o diagnóstico.
     """
     name = name or root.name
     candidates = sorted(p for p in root.rglob("*") if p.is_file())
@@ -572,7 +632,7 @@ def analyze_batch(
         for _, rel, page_in_file, ok in plan
         if ok is not None
     ]
-    results_iter = executor.map(partial(analyze_page, tools=page_tools), tasks)
+    results_iter = executor.map(partial(analyze_page_safely, tools=page_tools), tasks)
     pages: list[Page] = []
     observations: dict[str, dict[str, Observation]] = {}
     scales: dict[str, float] = {}
@@ -805,6 +865,12 @@ def analyze_batch(
             result = PageResult(error=str(reason))
         else:
             result = next(results_iter)
+        dpi = result.dpi
+        if result.failure is not None:
+            tagged = meta.tags.get("dpi")
+            dpi = float(tagged) if result.readable and tagged else None
+            if on_page_failure is not None:
+                on_page_failure(pid, result.failure)
         if progress:
             progress(position + 1, len(plan))
         doc_pages[doc_name].append(pid)
@@ -817,10 +883,10 @@ def analyze_batch(
                 page_in_file=page_in_file,
                 width_px=result.width_px,
                 height_px=result.height_px,
-                dpi=result.dpi,
+                dpi=dpi,
                 color_mode=result.color_mode,
                 sha256=meta.sha256,
-                loaded=result.error is None,
+                loaded=result.readable,
             )
         )
         if result.error is not None:

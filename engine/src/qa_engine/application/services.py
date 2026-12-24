@@ -19,6 +19,7 @@ from qa_engine.adapters.text_recognition import recognizer_by_name
 from qa_engine.application.analyze import (
     BatchAnalysis,
     DocumentCallback,
+    PageFailureCallback,
     ProgressCallback,
     analyze_batch,
 )
@@ -86,6 +87,7 @@ def run_analysis(
     fallback_station: str | None = None,
     models_dir: Path | None = None,
     on_document: DocumentCallback | None = None,
+    on_page_failure: PageFailureCallback | None = None,
 ) -> BatchAnalysis:
     """Analisa um lote com os adaptadores de referência.
 
@@ -100,6 +102,7 @@ def run_analysis(
         fallback_station: estação das páginas cujo arquivo não identifica a digitalizadora.
         models_dir: modelos embarcados (orientação); sem eles, a orientação não é classificada.
         on_document: liberação por processo (relatório parcial a cada liberação).
+        on_page_failure: página cuja análise falhou (registro no diagnóstico).
     """
     executor = SerialExecutor() if workers == 1 else ProcessPoolExecutor(workers)
     return analyze_batch(
@@ -118,4 +121,5 @@ def run_analysis(
         fallback_station=fallback_station,
         models_dir=models_dir,
         on_document=on_document,
+        on_page_failure=on_page_failure,
     )
