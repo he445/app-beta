@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 from collections.abc import Iterator
@@ -19,6 +18,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from conftest import page_150, save
+from crashing import square
 from qa_engine.adapters.images import FileImageSource
 from qa_engine.adapters.sqlite import SqliteRepository
 from qa_engine.adapters.system import MAX_CRASHES, ProcessPoolExecutor
@@ -192,18 +192,6 @@ def test_page_not_analyzed_is_not_counted_as_illegible(
 
 
 # C4: um processo que morre não leva a caixa -------------------------------------------
-
-
-def square(n: int, killers: frozenset[int] = frozenset(), once: str | None = None) -> int:
-    """Quadrado de ``n``; os itens de ``killers`` matam o processo (com ``once``, só uma vez)."""
-    if n in killers:
-        if once is None:
-            os._exit(1)
-        flag = Path(once) / str(n)
-        if not flag.exists():
-            flag.touch()
-            os._exit(1)
-    return n * n
 
 
 def test_item_that_kills_the_process_does_not_lose_the_others() -> None:
@@ -408,7 +396,8 @@ def held(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
 
 def interrupted(settings: Settings, root: Path, gate: threading.Event) -> tuple[str, set[str]]:
     """Abre a caixa, decide em três processos e fecha o programa no meio da análise."""
-    with TestClient(create_app(settings)) as client:
+    app = create_app(settings)
+    with TestClient(app) as client:
         batch_id = open_box(client, root)
         for _ in range(600):
             status = ok(client.get(f"/batches/{batch_id}", headers=AUTH))
@@ -426,6 +415,7 @@ def interrupted(settings: Settings, root: Path, gate: threading.Event) -> tuple[
         # O fechamento marca o programa como fechando e fecha o banco com a análise parada.
         timer = threading.Timer(0.2, gate.set)
         timer.start()
+    app.state.engine.queue.shutdown(wait=True)  # no Windows, arquivo aberto prende a pasta
     return batch_id, {f["id"] for f in chosen}
 
 

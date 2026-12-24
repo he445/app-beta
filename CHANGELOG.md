@@ -6,6 +6,8 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+## [1.3.1] — 2026-12-24
+
 ### Corrigido
 
 - **Programa fechado no meio da análise não perde as decisões:** ao abrir de novo, a
