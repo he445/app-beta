@@ -224,7 +224,8 @@ def find_duplicates(
 
     O filtro grosso (dHash e correlação das miniaturas sem alinhar) só escolhe os candidatos;
     quem confirma é a comparação alinhada, seguida da diferença de tinta (formulário
-    repetido com preenchimento diferente não é duplicata) e do veto pela numeração.
+    repetido com preenchimento diferente não é duplicata). O veto pela numeração vem antes
+    de tudo: ele não depende da imagem e poupa a comparação alinhada, que é a parte cara.
 
     Args:
         prints: impressões digitais das páginas, na ordem do lote.
@@ -260,8 +261,11 @@ def find_duplicates(
 
     pairs: list[DuplicatePair] = []
     flagged: set[str] = set()
+    folios = [folio_of(p.page_id) if folio_of is not None else None for p in prints]
     for i, first in enumerate(prints):
-        for second in prints[i + 1 :]:
+        for j, second in enumerate(prints[i + 1 :], start=i + 1):
+            if folios[i] is not None and folios[j] is not None and folios[i] != folios[j]:
+                continue  # números de folha diferentes lidos com confiança: não é cópia
             exact = first.raster_hash is not None and first.raster_hash == second.raster_hash
             ink_difference = 0.0
             if exact:
@@ -283,10 +287,6 @@ def find_duplicates(
                     continue
                 if va is not None and vb is not None and ink_difference > max_ink:
                     continue  # mesmo formulário, preenchimento diferente
-            if folio_of is not None:
-                fa, fb = folio_of(first.page_id), folio_of(second.page_id)
-                if fa is not None and fb is not None and fa != fb:
-                    continue  # números de folha diferentes lidos com confiança: não é cópia
             copy, original = _choose_copy(first, second, margin)
             if params_of is not None and not exact:
                 own = params_of(copy.page_id)

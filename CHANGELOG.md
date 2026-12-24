@@ -12,6 +12,9 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
   caminhos passam para o domínio, a máscara de caminhos para `application/masking.py` e a
   criação dos modelos para `application/services.py`, atrás do protocolo `PageTools`. O
   teste de arquitetura passa a vigiar `application`, com `services.py` como única exceção.
+- **Busca de duplicadas mais rápida:** o veto pelo número da folha (números diferentes,
+  lidos com confiança) vem antes da comparação alinhada, que é a parte cara. As
+  sinalizações são as mesmas.
 
 ## [1.3.0] — 2026-11-20
 

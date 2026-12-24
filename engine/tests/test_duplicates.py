@@ -6,6 +6,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
 from conftest import blank_150, page_150
@@ -98,6 +99,32 @@ def test_different_folio_numbers_veto_the_pair() -> None:
     assert duplicate_page.find_duplicates(prints, PARAMS, folio_of=folios.get) == []
     same = {"a": "7", "b": "7"}
     assert len(duplicate_page.find_duplicates(prints, PARAMS, folio_of=same.get)) == 1
+
+
+def test_folio_veto_comes_before_the_expensive_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C5: par já vetado pelo número não paga a comparação alinhada (nem a cópia exata)."""
+    original = page_150(26)
+    prints = [
+        fingerprint("a", original),
+        fingerprint("b", rescan(original, 3, 2, 0.5)),
+        fingerprint("c", original.copy()),
+    ]
+    calls: list[int] = []
+    real = duplicate_page.aligned_comparison
+
+    def counted(*args: Any) -> Any:
+        calls.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(duplicate_page, "aligned_comparison", counted)
+    different = {"a": "7", "b": "8", "c": "9"}
+    assert duplicate_page.find_duplicates(prints, PARAMS, folio_of=different.get) == []
+    assert calls == []
+    # Sem número lido com confiança em uma das duas, a comparação continua valendo.
+    unread = {"a": "7"}
+    pairs = duplicate_page.find_duplicates(prints[:2], PARAMS, folio_of=unread.get)
+    assert [(p.copy, p.original) for p in pairs] == [("b", "a")]
+    assert calls
 
 
 def _report_with_duplicate(keep_position: bool) -> dict[str, Any]:

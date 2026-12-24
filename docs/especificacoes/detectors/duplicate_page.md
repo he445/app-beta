@@ -25,6 +25,8 @@ para cada página:
     hash_exato ← hash do raster de análise, se cobertura ≥ blank_threshold da folha branca
     elegível ← cobertura ≥ min_ink_coverage
 para cada par (i < j), na ordem do lote:
+    se as duas páginas têm um número de folha lido com confiança ≥ numbering_veto_confidence
+       e os números são diferentes: pule
     se hash_exato_i = hash_exato_j: semelhança ← 1 (cópia exata, sem depender de tinta)
     senão:
         se não elegíveis: pule
@@ -39,8 +41,6 @@ para cada par (i < j), na ordem do lote:
         diferença ← fração do traço de uma máscara sem traço da outra a até 2 px, com o
                     mesmo alinhamento, fora de uma moldura de 4%
         se diferença > max_ink_difference: pule   (formulário repetido, preenchido diferente)
-    se as duas páginas têm um número de folha lido com confiança ≥ numbering_veto_confidence
-       e os números são diferentes: pule
     cópia ← a segunda ocorrência, se a razão de nitidez for ≥ sharpness_margin;
             senão a menos nítida
     se a cópia já foi sinalizada: pule
@@ -49,6 +49,11 @@ para cada par (i < j), na ordem do lote:
 
 A correlação das miniaturas do filtro grosso é calculada em tamanho fixo, como produto
 escalar de vetores normalizados.
+
+**Ordem das checagens.** O veto pelo número vem primeiro porque não depende da imagem e
+descarta o par qualquer que seja a semelhança: a ordem não muda o resultado, só o tempo. A
+comparação alinhada é a parte cara; página sem número lido com confiança continua sendo
+comparada com todas as outras.
 
 **Qual via sai.** Com nitidez parecida, sai a que vem depois no lote. Se uma via for
 claramente pior, sai ela, mesmo sendo a primeira; nesse caso, no lote corrigido, a via
