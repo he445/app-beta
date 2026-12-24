@@ -8,6 +8,11 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ### Corrigido
 
+- **Programa fechado no meio da análise não perde as decisões:** ao abrir de novo, a
+  análise da caixa recomeça sozinha, no mesmo lote e com o mesmo perfil, e tudo o que já
+  foi decidido continua. Se a pasta sumiu ou falta arquivo, a caixa mostra o motivo e solta
+  a trava. A trava assumida por outra máquina continua com ela
+  ([ADR-0036](docs/adr/0036-retomada-e-falha-isolada-por-pagina.md)).
 - **"Corrigir tudo" interrompido não prende mais a caixa:** se o programa fecha no meio,
   ao abrir de novo a operação aparece como falha, com o motivo (também na Sequência); o que
   já estava decidido fica, e dá para corrigir o resto e salvar.

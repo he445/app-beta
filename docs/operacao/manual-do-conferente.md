@@ -125,6 +125,12 @@ sabe conferir uma caixa.
   da rede não está configurada ou está fora do ar. Avise a TI; você pode continuar.
 - **Faixa "A caixa … foi assumida por …"**: outra pessoa assumiu essa caixa noutra
   máquina. Pare e combine com ela quem termina.
+- **O programa fechou no meio da análise** (queda de luz, reinício do Windows): abra o
+  programa de novo e entre na mesma caixa. A análise recomeça sozinha e o que você já
+  decidiu continua lá; dá para conferir as pastas já liberadas enquanto isso. Não abra a
+  pasta outra vez: isso cria uma caixa nova, sem as suas decisões.
+- **"A pasta da caixa não está acessível" ou "faltam arquivos" ao abrir:** a rede não voltou
+  ou alguém mexeu na pasta. Confira a pasta e abra a caixa de novo.
 - **O programa fechou no meio de um "Corrigir tudo"** (queda de luz, reinício do
   Windows): ao abrir de novo aparece "a operação falhou: o programa fechou no meio da
   correção; confira e corrija o resto". O que já estava corrigido fica. Clique em

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
+import threading
 import time
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import pytest
 import yaml
@@ -16,6 +20,7 @@ from PIL import Image
 
 from conftest import page_150, save
 from qa_engine.adapters.images import FileImageSource
+from qa_engine.adapters.sqlite import SqliteRepository
 from qa_engine.adapters.system import MAX_CRASHES, ProcessPoolExecutor
 from qa_engine.application import analyze
 from qa_engine.application.analyze import PageFailure
@@ -28,9 +33,10 @@ from qa_engine.application.diagnostics import record_from_page_failure
 from qa_engine.application.profile import Profile
 from qa_engine.application.serialize import analysis_json
 from qa_engine.application.services import run_analysis
+from qa_engine.entrypoints.http import app as http_app
 from qa_engine.entrypoints.http.app import INTERRUPTED, create_app
 from qa_engine.entrypoints.http.settings import Settings
-from qa_engine.ports import LoadError, PageTooLargeError, TooManyCrashesError
+from qa_engine.ports import LoadError, PageTooLargeError, TooManyCrashesError, as_u8
 
 TOKEN = "segredo-de-teste"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -354,3 +360,171 @@ def test_interrupted_bulk_correction_frees_the_box_on_reopen(
             f"/batches/{batch_id}/corrected-batch", json={"reviewer": "g1"}, headers=AUTH
         )
         assert saved.status_code == 201, saved.text
+
+
+# C2: análise interrompida -------------------------------------------------------------
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Path:
+    """Cinco processos de duas páginas, a primeira de cada um inclinada (sinalizada)."""
+    root = tmp_path / "Digitalização" / "CX0412"
+    for doc in range(1, 6):
+        for i in (1, 2):
+            page = page_150(10 * doc + i, i)
+            if i == 1:
+                h, w = page.shape
+                turn = cv2.getRotationMatrix2D((w / 2, h / 2), 5, 1)
+                page = as_u8(cv2.warpAffine(page, turn, (w, h), borderValue=255.0))
+            save(root / f"PROC-{doc}/{i:04d}.tif", page)
+    return root
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    """A primeira análise para depois de liberar o terceiro processo, até o programa fechar."""
+    gate = threading.Event()
+    real = http_app.run_analysis
+    first = [True]
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        if not first:
+            return real(*args, **kwargs)
+        first.clear()
+        release = kwargs["on_document"]
+
+        def hold(partial_report: Any, doc: str) -> None:
+            release(partial_report, doc)
+            if len(partial_report.documents) == 3:
+                assert gate.wait(60)
+
+        return real(*args, **{**kwargs, "on_document": hold})
+
+    monkeypatch.setattr(http_app, "run_analysis", slow)
+    monkeypatch.setattr(http_app, "RESUME_WAIT_SECONDS", 0.0)
+    yield gate
+    gate.set()
+
+
+def interrupted(settings: Settings, root: Path, gate: threading.Event) -> tuple[str, set[str]]:
+    """Abre a caixa, decide em três processos e fecha o programa no meio da análise."""
+    with TestClient(create_app(settings)) as client:
+        batch_id = open_box(client, root)
+        for _ in range(600):
+            status = ok(client.get(f"/batches/{batch_id}", headers=AUTH))
+            if len(status.get("documents", {}).get("ready", [])) == 3:
+                break
+            time.sleep(0.05)
+        assert status["status"] == "processing"
+        report = ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))
+        doc_of = {pid: d["name"] for d in report["documents"] for pid in d["page_ids"]}
+        chosen = [f for f in report["findings"] if f["target"]["id"] in doc_of]
+        assert len({doc_of[f["target"]["id"]] for f in chosen}) >= 3
+        for finding in chosen:
+            body = {"action": "approve", "reviewer": "g1"}
+            ok(client.post(f"/findings/{finding['id']}/decision", json=body, headers=AUTH))
+        # O fechamento marca o programa como fechando e fecha o banco com a análise parada.
+        timer = threading.Timer(0.2, gate.set)
+        timer.start()
+    return batch_id, {f["id"] for f in chosen}
+
+
+def decided(report: dict[str, Any]) -> set[str]:
+    return {f["id"] for f in report["findings"] if f.get("decision")}
+
+
+def test_interrupted_analysis_finishes_alone_with_every_decision(
+    desktop: Settings, box: Path, held: threading.Event, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_id, chosen = interrupted(desktop, box, held)
+    snapshot = desktop.data_dir / "batches" / batch_id / "snapshot.json"
+    before = snapshot.read_bytes()
+
+    # Durante a retomada, nenhuma gravação tem menos processos nem menos decisões.
+    seen: list[tuple[int, int]] = []
+    real = SqliteRepository.save_report
+
+    def spy(self: Any, batch: str, report: Any, **kwargs: Any) -> None:
+        seen.append((len(report["documents"]), len(decided(report))))
+        real(self, batch, report, **kwargs)
+
+    monkeypatch.setattr(SqliteRepository, "save_report", spy)
+    with TestClient(create_app(desktop)) as client:
+        assert until(client, f"/batches/{batch_id}", "analyzed", "failed")["status"] == "analyzed"
+        report = ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))
+        assert len(report["documents"]) == 5
+        assert decided(report) == chosen
+        assert len(ok(client.get("/batches", headers=AUTH))) == 1  # o mesmo lote, não outro
+    assert seen and all(docs >= 3 and kept == len(chosen) for docs, kept in seen)
+    assert snapshot.read_bytes() == before
+    assert not list(snapshot.parent.glob("*.part"))
+
+    # Aberto de novo sem nada pela metade: nada roda.
+    seen.clear()
+    with TestClient(create_app(desktop)) as client:
+        assert ok(client.get(f"/batches/{batch_id}", headers=AUTH))["status"] == "analyzed"
+    assert not seen
+
+
+def test_resume_does_not_take_the_lock_back(
+    desktop: Settings, box: Path, held: threading.Event
+) -> None:
+    batch_id, chosen = interrupted(desktop, box, held)
+    [lock_file] = (desktop.reports_dir or box).rglob("*.lock")
+    lock = json.loads(lock_file.read_text("utf-8"))
+    lock.update({"reviewer": "beltrana", "machine": "MAQ-2", "batch_id": "outro-lote"})
+    lock_file.write_text(json.dumps(lock), "utf-8")
+
+    app = create_app(desktop)
+    with TestClient(app) as client:
+        until(client, f"/batches/{batch_id}", "analyzed")
+        app.state.engine.renew_box_locks()
+        status = ok(client.get(f"/batches/{batch_id}/box-locks", headers=AUTH))
+        assert [b["state"] for b in status["boxes"]] == ["lost"]
+        assert status["boxes"][0]["holder"]["reviewer"] == "beltrana"
+        assert decided(ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))) == chosen
+    assert json.loads(lock_file.read_text("utf-8")) == lock
+
+
+@pytest.mark.parametrize(
+    ("lost", "reason"),
+    [
+        ("pasta", "não está acessível"),
+        ("arquivo", "faltam 1 arquivo(s)"),
+        ("perfil", "perfil"),
+    ],
+)
+def test_analysis_that_cannot_resume_says_why_and_frees_the_box(
+    desktop: Settings, box: Path, held: threading.Event, lost: str, reason: str
+) -> None:
+    batch_id, _ = interrupted(desktop, box, held)
+    if lost == "pasta":
+        box.rename(box.with_name("mudou de lugar"))
+    elif lost == "arquivo":
+        (box / "PROC-2/0002.tif").unlink()
+    else:
+        (desktop.data_dir / "batches" / batch_id / "profile.json").unlink()
+        (desktop.profiles_dir / "test.yaml").unlink()
+    with TestClient(create_app(desktop)) as client:
+        status = until(client, f"/batches/{batch_id}", "failed", "analyzed")
+        validate(status, "batch-status.schema.json")
+        assert status["status"] == "failed" and reason in status["error"]
+        for _ in range(100):
+            if not list((desktop.reports_dir or box).rglob("*.lock")):
+                break
+            time.sleep(0.05)
+        assert not list((desktop.reports_dir or box).rglob("*.lock"))
+
+
+def test_batches_resume_oldest_first_with_their_station(tmp_path: Path) -> None:
+    repo = SqliteRepository(tmp_path / "qa.sqlite3")
+    for name, at, station in (("b", "2026-12-24T11", "bra"), ("a", "2026-12-24T10", None)):
+        repo.create_batch(name, name, "test", tmp_path, f"{at}:00:00Z", "local", station)
+    repo.create_batch("c", "c", "test", tmp_path, "2026-12-24T09:00:00Z")
+    repo.fail("c", "x")
+    repo.set_progress("b", 3, 10)
+    assert [(r.id, r.status, r.station_id) for r in repo.interrupted_batches()] == [
+        ("a", "queued", None),
+        ("b", "processing", "bra"),
+    ]
+    repo.close()

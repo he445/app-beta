@@ -61,3 +61,22 @@ mescla com o gravado:
 
 O resumo, os estados e o veredito são recalculados depois da mescla. Ler, mesclar e
 gravar acontecem com o banco seguro, sem outra requisição no meio.
+
+## Programa fechado no meio da análise
+
+Ao abrir, o lote que ficou `queued` ou `processing` volta para a fila, do mais antigo ao
+mais novo ([ADR-0036](../adr/0036-retomada-e-falha-isolada-por-pagina.md)):
+
+- a análise é refeita do começo, com o mesmo identificador, o perfil gravado com o lote e a
+  estação de quando ele foi aberto;
+- a conferência continua sobre o que já estava liberado. Um relatório parcial só é gravado
+  quando já contém todos os processos do relatório que está no banco;
+- a passada final faz a mescla acima: as decisões ficam;
+- o retrato da pasta é o de antes: arquivo trocado enquanto o programa estava fechado
+  continua barrando o salvamento;
+- a trava da caixa não é pedida de novo. Se outra máquina a assumiu, continua com ela.
+
+O lote vira `failed`, com o motivo, e solta a trava se: a pasta não responde em um minuto
+(a rede pode demorar depois de ligar o computador), falta arquivo que estava nela ou o
+perfil gravado com o lote sumiu. Com os modelos do programa danificados, nada é retomado: o
+lote espera a próxima abertura.

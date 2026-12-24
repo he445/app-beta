@@ -31,6 +31,8 @@ class BatchRow:
     stage: str | None = None
     queue: Mapping[str, Any] | None = None
     """Processos prontos e os que faltam (liberação por processo)."""
+    station_id: str | None = None
+    """Estação de reserva usada na análise (vazia nos lotes de antes da migração 0018)."""
 
     def status_json(self) -> dict[str, Any]:
         """Formato de ``batch-status.schema.json``."""
@@ -122,13 +124,14 @@ class SqliteRepository:
         root: Path,
         created_at: str,
         source: str = "upload",
+        station_id: str | None = None,
     ) -> None:
         """Registra um lote na fila."""
         with self._tx() as c:
             c.execute(
-                "INSERT INTO batches (id, name, profile_id, status, created_at, root, source) "
-                "VALUES (?, ?, ?, 'queued', ?, ?, ?)",
-                (batch_id, name, profile_id, created_at, str(root), source),
+                "INSERT INTO batches (id, name, profile_id, status, created_at, root, source, "
+                "station_id) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)",
+                (batch_id, name, profile_id, created_at, str(root), source, station_id),
             )
 
     def set_stage(self, batch_id: str, stage: str | None) -> None:
@@ -259,6 +262,14 @@ class SqliteRepository:
     def list_batches(self) -> list[BatchRow]:
         """Todos os lotes, do mais recente ao mais antigo."""
         rows = self._all("SELECT * FROM batches ORDER BY created_at DESC, id")
+        return [_batch(r) for r in rows]
+
+    def interrupted_batches(self) -> list[BatchRow]:
+        """Lotes que ficaram na fila ou em análise, do mais antigo ao mais recente."""
+        rows = self._all(
+            "SELECT * FROM batches WHERE status IN ('queued', 'processing') "
+            "ORDER BY created_at, rowid"
+        )
         return [_batch(r) for r in rows]
 
     def get_report(self, batch_id: str) -> dict[str, Any] | None:
@@ -997,6 +1008,7 @@ def _batch(row: sqlite3.Row) -> BatchRow:
         source=row["source"],
         stage=row["stage"],
         queue=json.loads(row["queue_json"]) if row["queue_json"] else None,
+        station_id=row["station_id"],
     )
 
 

@@ -35,8 +35,8 @@ opção 2 traria um formato de estado novo para manter, em troca de alguns minut
   uma queda não é papel do programa;
 - põe de volta na fila, do mais antigo ao mais novo, os lotes `queued` ou `processing`, com
   o mesmo identificador, o perfil gravado com o lote e a mesma estação (`station_id`,
-  migração `0018`). Pasta inacessível ou vazia, ou perfil que sumiu: o lote vira `failed`
-  com o motivo e solta a trava.
+  migração `0018`). Pasta que não volta em um minuto, arquivo
+  que falta ou perfil que sumiu: o lote vira `failed` com o motivo e solta a trava.
 
 A retomada nunca pede a trava da caixa. Se outra máquina a assumiu enquanto o programa
 estava fechado, a trava continua dela. O retrato da pasta também é o de antes: arquivo
@@ -62,6 +62,8 @@ análise para, com esse motivo: aí o problema é do computador, não das folhas
 
 - Fechar o programa, faltar luz ou reiniciar o Windows custa o tempo de analisar de novo,
   não as decisões.
+- Não há limite de retomadas: caixa que derrubasse o programa inteiro a cada análise seria
+  retomada a cada abertura. O isolamento por página e por processo é o que evita isso.
 - Durante a retomada, o painel mostra a caixa em análise e a conferência continua sobre o
   relatório que já existia.
 - Uma causa que derruba todas as páginas (um modelo que não carrega, por exemplo) deixa de

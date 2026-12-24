@@ -55,7 +55,7 @@ from qa_engine.adapters.numbering import SidecarNumberingReader
 from qa_engine.adapters.page_versions import FilePageVersionStore
 from qa_engine.adapters.shared_diagnostics import SharedDiagnosticsFolder
 from qa_engine.adapters.shared_reports import SharedReportsFolder
-from qa_engine.adapters.sqlite import SqliteRepository
+from qa_engine.adapters.sqlite import BatchRow, SqliteRepository
 from qa_engine.adapters.system import SystemClock, total_memory_mb
 from qa_engine.application.admin import AttemptLimiter, verify_token
 from qa_engine.application.analyze import (
@@ -261,6 +261,7 @@ class Engine:
         """
         try:
             self._close_interrupted_operations()
+            self._resume_interrupted_batches()
         except Exception as exc:
             log.exception("falha ao retomar os trabalhos interrompidos")
             self.record_error(exc, "startup", "retomada ao abrir", None, "critical")
@@ -279,6 +280,85 @@ class Engine:
             except Exception as exc:
                 log.exception("painel do lote %s não recalculado", batch_id)
                 self.record_error(exc, "startup", "retomada ao abrir", batch_id, "warning")
+
+    def _resume_interrupted_batches(self) -> None:
+        """Põe de volta na fila, do mais antigo ao mais novo, as análises interrompidas.
+
+        O trabalho roda na fila da análise: uma pasta de rede lenta não atrasa a abertura.
+        """
+        rows = self.repo.interrupted_batches()
+        if rows and not self.models.ok:
+            log.error("%d análise(s) à espera: modelos com problema", len(rows))
+            return
+        for row in rows:
+            log.info("análise do lote %s retomada", row.id)
+            self.repo.set_stage(row.id, None)
+            self.queue.submit(self.resume, row)
+
+    def resume(self, row: BatchRow) -> None:
+        """Refaz a análise de um lote interrompido, com o mesmo identificador e perfil.
+
+        Não pede a trava da caixa: se outra máquina a assumiu enquanto o programa estava
+        fechado, ela continua dona, e a renovação mostra isso na tela.
+        """
+        try:
+            self._wait_for_folder(row)
+            try:
+                profile = self.batch_profile(row.id, row.profile_id)
+            except Exception as exc:
+                raise ResumeError(
+                    "o perfil com que esta caixa foi aberta não está mais disponível; "
+                    "abra a caixa de novo"
+                ) from exc
+        except Exception as exc:
+            if self.closing or self._stop.is_set():
+                return  # fechou de novo antes de retomar: fica para a próxima abertura
+            log.warning("análise do lote %s não retomada: %s", row.id, exc)
+            self.record_error(exc, "startup", "retomada ao abrir", row.id, "warning")
+            self.repo.fail(row.id, str(exc)[:500])
+            self.release_box_locks(row.id)
+            return
+        self.analyze(
+            row.id,
+            row.root,
+            profile,
+            row.name,
+            row.station_id,
+            row.source == "local",
+            resumed=True,
+        )
+
+    def _wait_for_folder(self, row: BatchRow) -> None:
+        """Espera a pasta da caixa: depois de ligar o computador, a rede pode demorar.
+
+        Pasta vazia ou com arquivo a menos também não serve: a análise terminaria sem esses
+        processos e levaria junto as decisões já tomadas neles.
+
+        Raises:
+            ResumeError: a pasta não voltou como estava dentro do prazo.
+        """
+        snapshot = self.batch_dir(row.id) / SNAPSHOT_FILE
+        before: set[str] = set()
+        if snapshot.is_file():
+            before = set(json.loads(snapshot.read_text("utf-8")).get("files", {}))
+        deadline = time.monotonic() + RESUME_WAIT_SECONDS
+        while True:
+            try:
+                now = set(self.folder.listing(row.root)) if row.root.is_dir() else set()
+            except OSError:
+                now = set()
+            if now and before <= now:
+                return
+            if time.monotonic() >= deadline or self._stop.wait(RESUME_POLL_SECONDS):
+                break
+        if now:
+            raise ResumeError(
+                f"faltam {len(before - now)} arquivo(s) que estavam na pasta da caixa quando "
+                "ela foi aberta; confira a pasta e abra a caixa de novo"
+            )
+        raise ResumeError(
+            "a pasta da caixa não está acessível; confira a rede e abra a caixa de novo"
+        )
 
     def start_maintenance(self) -> None:
         """A cada minuto: renova as travas das caixas e faz a cópia diária do banco.
@@ -533,7 +613,15 @@ class Engine:
 
         O conferente pode estar decidindo ou digitando numeração enquanto o resto da caixa
         é analisado: ler, mesclar e gravar acontecem com o banco seguro.
+
+        Análise retomada recomeça do primeiro processo: a parcial que ainda não alcançou o
+        que está gravado é ignorada, para não apagar processos já conferidos (ADR-0036).
         """
+        if not analysis.final:
+            row = self.repo.get_batch(batch_id)
+            stored = {d["id"] for d in ((row.queue if row else None) or {}).get("ready", [])}
+            if not stored <= {d.id for d in analysis.documents}:
+                return
         if analysis.numbering_crops:
             crops = self.batch_dir(batch_id) / NUMBERING_CROPS
             crops.mkdir(parents=True, exist_ok=True)
@@ -960,10 +1048,13 @@ class Engine:
         name: str,
         station_id: str | None = None,
         local: bool = False,
+        resumed: bool = False,
     ) -> None:
         """Trabalho de fundo: analisa e grava o resultado.
 
         Lote local: antes, espera a pasta parar de mudar e tira o retrato dos arquivos.
+        Análise retomada fica com o retrato que já existe: arquivo trocado enquanto o
+        programa estava fechado continua barrando o salvamento.
         """
         failures = 0
 
@@ -977,21 +1068,22 @@ class Engine:
         try:
             work = self.batch_dir(batch_id)
             work.mkdir(parents=True, exist_ok=True)
-            if local:
+            if local and not (resumed and (work / SNAPSHOT_FILE).is_file()):
                 self.repo.set_stage(batch_id, "settling")
                 wait_until_stable(self.folder, root, self.settings.batch_settle_seconds)
                 self.repo.set_stage(batch_id, "snapshot")
-                (work / SNAPSHOT_FILE).write_text(
+                write_whole(
+                    work / SNAPSHOT_FILE,
                     json.dumps(take_snapshot(self.folder, root), ensure_ascii=False),
-                    encoding="utf-8",
                 )
             self.repo.set_stage(batch_id, "analyzing")
-            (work / PROFILE_SNAPSHOT).write_text(
-                json.dumps(dict(profile.raw), ensure_ascii=False, indent=2), encoding="utf-8"
+            write_whole(
+                work / PROFILE_SNAPSHOT,
+                json.dumps(dict(profile.raw), ensure_ascii=False, indent=2),
             )
-            (work / CONFIG_SUMMARY).write_text(
+            write_whole(
+                work / CONFIG_SUMMARY,
                 json.dumps(self.config_summary(profile), ensure_ascii=False, indent=2),
-                encoding="utf-8",
             )
             analysis = run_analysis(
                 root,
@@ -1005,9 +1097,7 @@ class Engine:
                 on_document=lambda partial, _doc: self.release(batch_id, root, profile, partial),
                 on_page_failure=page_failed,
             )
-            (self.batch_dir(batch_id) / "baselines.json").write_text(
-                json.dumps(baselines_json(analysis.baselines)), encoding="utf-8"
-            )
+            write_whole(work / "baselines.json", json.dumps(baselines_json(analysis.baselines)))
             self.release(batch_id, root, profile, analysis)
         except Exception as exc:
             if self.closing:
@@ -1023,6 +1113,9 @@ class Engine:
 
 INTERRUPTED = "o programa fechou no meio da correção; confira e corrija o resto"
 """Motivo da operação em lote que o programa não terminou."""
+RESUME_WAIT_SECONDS = 60.0
+"""Quanto a retomada espera a pasta da caixa voltar (a rede sobe depois do programa)."""
+RESUME_POLL_SECONDS = 3.0
 HEARTBEAT_EVERY = timedelta(hours=1)
 """A versão desta máquina é regravada na pasta compartilhada a cada hora."""
 MAX_PAGE_FAILURES = 50
@@ -1041,6 +1134,17 @@ def _orders(rows: Mapping[str, Mapping[str, Any]]) -> dict[str, ManualOrder]:
         doc: ManualOrder(tuple(o["page_ids"]), o["reviewer"], o["decided_at"])
         for doc, o in rows.items()
     }
+
+
+class ResumeError(Exception):
+    """A análise interrompida não pode ser retomada; a mensagem vai para a tela."""
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Grava o arquivo inteiro ou nada: quem reabre depois de uma queda não acha metade."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    part.replace(path)
 
 
 def safe_name(text: str) -> str:
@@ -1352,7 +1456,11 @@ def create_app(
         station_id: str | None = None,
     ) -> dict[str, Any]:
         require_models()
-        engine.repo.create_batch(batch_id, batch_name, profile.id, root, iso(engine.now()), source)
+        # A estação que vale agora: a padrão do computador pode mudar antes de uma retomada.
+        station_id = station_id or settings.default_station
+        engine.repo.create_batch(
+            batch_id, batch_name, profile.id, root, iso(engine.now()), source, station_id
+        )
         engine.queue.submit(
             engine.analyze, batch_id, root, profile, batch_name, station_id, source == "local"
         )
