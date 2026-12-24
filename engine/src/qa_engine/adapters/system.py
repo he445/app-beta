@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import concurrent.futures
 import ctypes
+import itertools
 import multiprocessing
 import os
 import sys
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime
 from typing import TypeVar
+
+from qa_engine.ports import TooManyCrashesError
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -37,9 +41,18 @@ class FixedClock:
 class SerialExecutor:
     """Executa em série, no próprio processo."""
 
-    def map(self, fn: Callable[[T], R], items: Iterable[T]) -> Iterator[R]:
-        """Aplica ``fn`` em ordem."""
+    def map(
+        self,
+        fn: Callable[[T], R],
+        items: Iterable[T],
+        on_crash: Callable[[T], R] | None = None,
+    ) -> Iterator[R]:
+        """Aplica ``fn`` em ordem. Aqui uma queda leva o programa: ``on_crash`` não atua."""
         return map(fn, items)
+
+
+MAX_CRASHES = 20
+"""Quedas de processo toleradas por execução (ADR-0036)."""
 
 
 class ProcessPoolExecutor:
@@ -48,15 +61,93 @@ class ProcessPoolExecutor:
     def __init__(self, workers: int | None = None) -> None:
         self._workers = workers
 
-    def map(self, fn: Callable[[T], R], items: Iterable[T]) -> Iterator[R]:
-        """Aplica ``fn`` em paralelo, preservando a ordem."""
+    def _pool(self, workers: int | None) -> concurrent.futures.ProcessPoolExecutor:
         # forkserver: seguro quando chamado de uma thread (API); spawn fora do Linux.
         method = "forkserver" if sys.platform.startswith("linux") else "spawn"
-        context = multiprocessing.get_context(method)
-        with concurrent.futures.ProcessPoolExecutor(
-            max_workers=self._workers, mp_context=context
-        ) as pool:
-            yield from pool.map(fn, items, chunksize=4)
+        return concurrent.futures.ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context(method)
+        )
+
+    def map(
+        self,
+        fn: Callable[[T], R],
+        items: Iterable[T],
+        on_crash: Callable[[T], R] | None = None,
+    ) -> Iterator[R]:
+        """Aplica ``fn`` em paralelo, preservando a ordem.
+
+        Quando um processo morre, o pool inteiro quebra e não diz qual item foi. Com
+        ``on_crash``, os itens que podiam estar rodando são refeitos um a um, num processo
+        só; quem o derruba de novo recebe ``on_crash(item)``, e o paralelismo volta.
+        """
+        todo = list(items)
+        done: dict[int, R] = {}
+        crashes = 0
+        following = 0  # próximo resultado a entregar
+
+        def crashed() -> None:
+            nonlocal crashes
+            crashes += 1
+            if crashes > MAX_CRASHES:
+                raise TooManyCrashesError(
+                    f"o processo de análise caiu mais de {MAX_CRASHES} vezes: pode faltar "
+                    "memória neste computador"
+                )
+
+        while following < len(todo):
+            pool = self._pool(self._workers)
+            broken = False
+            futures: dict[int, concurrent.futures.Future[R]] = {}
+            try:
+                try:
+                    for i in range(following, len(todo)):
+                        if i not in done:
+                            futures[i] = pool.submit(fn, todo[i])
+                except BrokenProcessPool:
+                    if on_crash is None:
+                        raise
+                    broken = True  # caiu enquanto os últimos itens eram enviados
+                while not broken and following < len(todo):
+                    if following not in done:
+                        try:
+                            done[following] = futures.pop(following).result()
+                        except BrokenProcessPool:
+                            if on_crash is None:
+                                raise
+                            broken = True
+                            break
+                    yield done.pop(following)
+                    following += 1
+                if broken:
+                    for i, future in futures.items():
+                        if future.done() and not future.cancelled() and not future.exception():
+                            done[i] = future.result()
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
+            if not broken or on_crash is None:
+                continue
+            # O pool roda os itens na ordem de envio: quem estava num processo, ou na fila
+            # curta que o alimenta, é um dos primeiros que não terminaram.
+            running = 2 * (self._workers or os.cpu_count() or 1) + 1
+            pending = (i for i in range(following, len(todo)) if i not in done)
+            found = False
+            solo: concurrent.futures.ProcessPoolExecutor | None = None
+            try:
+                for i in list(itertools.islice(pending, running)):
+                    solo = solo or self._pool(1)
+                    try:
+                        done[i] = solo.submit(fn, todo[i]).result()
+                    except BrokenProcessPool:
+                        solo.shutdown(wait=True, cancel_futures=True)
+                        solo = None
+                        found = True
+                        crashed()
+                        done[i] = on_crash(todo[i])
+            finally:
+                if solo is not None:
+                    solo.shutdown(wait=True, cancel_futures=True)
+            if not found:
+                crashed()  # sozinhos, todos passaram: faltou memória com todos juntos
 
 
 def total_memory_mb() -> int | None:

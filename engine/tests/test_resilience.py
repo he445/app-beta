@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from PIL import Image
 
 from conftest import page_150, save
 from qa_engine.adapters.images import FileImageSource
+from qa_engine.adapters.system import MAX_CRASHES, ProcessPoolExecutor
 from qa_engine.application import analyze
 from qa_engine.application.analyze import PageFailure
 from qa_engine.application.box_report import build_box_report, pendencies_key, process_lines
@@ -22,7 +25,7 @@ from qa_engine.application.diagnostics import record_from_page_failure
 from qa_engine.application.profile import Profile
 from qa_engine.application.serialize import analysis_json
 from qa_engine.application.services import run_analysis
-from qa_engine.ports import LoadError, PageTooLargeError
+from qa_engine.ports import LoadError, PageTooLargeError, TooManyCrashesError
 
 SECRET = "texto lido da folha: Fulano de Tal"
 
@@ -173,3 +176,80 @@ def test_page_not_analyzed_is_not_counted_as_illegible(
     approved = box_report("approve")
     assert approved["state"] == "clean"
     assert pendencies_key(confirmed) != pendencies_key(approved)
+
+
+# C4: um processo que morre não leva a caixa -------------------------------------------
+
+
+def square(n: int, killers: frozenset[int] = frozenset(), once: str | None = None) -> int:
+    """Quadrado de ``n``; os itens de ``killers`` matam o processo (com ``once``, só uma vez)."""
+    if n in killers:
+        if once is None:
+            os._exit(1)
+        flag = Path(once) / str(n)
+        if not flag.exists():
+            flag.touch()
+            os._exit(1)
+    return n * n
+
+
+def test_item_that_kills_the_process_does_not_lose_the_others() -> None:
+    lost: list[int] = []
+
+    def on_crash(n: int) -> int:
+        lost.append(n)
+        return -1
+
+    fn = partial(square, killers=frozenset({7}))
+    got = list(ProcessPoolExecutor(3).map(fn, range(1, 21), on_crash))
+    assert got == [-1 if n == 7 else n * n for n in range(1, 21)]
+    assert lost == [7]
+
+
+def test_crash_that_does_not_repeat_loses_nothing(tmp_path: Path) -> None:
+    fn = partial(square, killers=frozenset({4, 20}), once=str(tmp_path))
+    got = list(ProcessPoolExecutor(2).map(fn, range(1, 31), lambda _: -1))
+    assert got == [n * n for n in range(1, 31)]
+
+
+def test_too_many_crashes_stop_with_the_reason() -> None:
+    fn = partial(square, killers=frozenset(range(100)))
+    lost: list[int] = []
+
+    def on_crash(n: int) -> int:
+        lost.append(n)
+        return -1
+
+    with pytest.raises(TooManyCrashesError, match="memória"):
+        list(ProcessPoolExecutor(4).map(fn, range(100), on_crash))
+    assert len(lost) == MAX_CRASHES
+
+
+def test_ordinary_error_still_propagates() -> None:
+    with pytest.raises(TypeError):
+        list(ProcessPoolExecutor(2).map(square, ["a", "b"], lambda _: -1))  # type: ignore[list-item]
+
+
+def test_crashed_page_is_flagged_and_kept_out_of_the_delivery(
+    tmp_path: Path, test_profile: Profile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Crashing:
+        """Executor em que a segunda página derruba o processo."""
+
+        def map(self, fn: Any, items: Any, on_crash: Any = None) -> Any:
+            return (on_crash(t) if t.path.name == "0002.tif" else fn(t) for t in items)
+
+    root = tmp_path / "lote"
+    for i in (1, 2, 3):
+        save(root / f"CX1/DOC1/{i:04d}.tif", page_150(i, i))
+    monkeypatch.setattr("qa_engine.application.services.SerialExecutor", Crashing)
+    failures: list[str] = []
+    result = run_analysis(
+        root, test_profile, workers=1, on_page_failure=lambda _, f: failures.append(f.kind)
+    )
+    assert [p.loaded for p in result.pages] == [True, False, True]
+    assert failures == ["ProcessCrash"]
+    report = analysis_json(result)
+    validate(report, "analysis.schema.json")
+    [finding] = [f for f in report["findings"] if f["rule"] == "corrupted_file"]
+    assert "a análise falhou nesta página" in finding["message"]

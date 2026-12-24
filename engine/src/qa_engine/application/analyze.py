@@ -366,6 +366,18 @@ def analyze_page_safely(task: PageTask, tools: PageTools) -> PageResult:
     )
 
 
+def crashed_page(task: PageTask) -> PageResult:
+    """Resultado da página que derruba o processo de análise.
+
+    A imagem não é aberta de novo: se foi a leitura que derrubou o processo, abri-la aqui
+    ou ao salvar derrubaria o programa. A página fica fora do lote corrigido, com o motivo.
+    """
+    return PageResult(
+        error=corrupted_file.ANALYSIS_FAILED,
+        failure=PageFailure("ProcessCrash", "processo de análise encerrado"),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class BatchSummary:
     """Painel do lote (tela 3)."""
@@ -632,7 +644,9 @@ def analyze_batch(
         for _, rel, page_in_file, ok in plan
         if ok is not None
     ]
-    results_iter = executor.map(partial(analyze_page_safely, tools=page_tools), tasks)
+    results_iter = executor.map(
+        partial(analyze_page_safely, tools=page_tools), tasks, on_crash=crashed_page
+    )
     pages: list[Page] = []
     observations: dict[str, dict[str, Observation]] = {}
     scales: dict[str, float] = {}

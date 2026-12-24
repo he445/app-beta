@@ -130,11 +130,30 @@ class Clock(Protocol):
         ...
 
 
+class TooManyCrashesError(Exception):
+    """Processos demais morreram numa execução: o problema é do computador, não dos itens."""
+
+
 class Executor(Protocol):
     """Executa uma função sobre itens, possivelmente em paralelo, preservando a ordem."""
 
-    def map(self, fn: Callable[[T], R], items: Iterable[T]) -> Iterator[R]:
-        """Aplica ``fn`` a cada item e devolve os resultados na ordem de entrada."""
+    def map(
+        self,
+        fn: Callable[[T], R],
+        items: Iterable[T],
+        on_crash: Callable[[T], R] | None = None,
+    ) -> Iterator[R]:
+        """Aplica ``fn`` a cada item e devolve os resultados na ordem de entrada.
+
+        Args:
+            fn: função aplicada a cada item.
+            items: itens, na ordem dos resultados.
+            on_crash: resultado do item que derruba o processo em que roda (sem isto, a
+                queda interrompe a execução). Exceção comum de ``fn`` sempre propaga.
+
+        Raises:
+            TooManyCrashesError: quedas demais, com ``on_crash``.
+        """
         ...
 
 

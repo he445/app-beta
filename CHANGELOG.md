@@ -14,6 +14,10 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
   ilegível no relatório da caixa e a folha continua na entrega se a imagem abre. O
   diagnóstico registra o tipo do erro, sem conteúdo
   ([ADR-0036](docs/adr/0036-retomada-e-falha-isolada-por-pagina.md)).
+- **Um processo de análise que morre** (falta de memória, por exemplo) não leva mais a
+  caixa: as páginas em andamento são refeitas uma a uma, a que derruba o processo de novo
+  sai sinalizada e a análise volta a usar todos os núcleos. Acima de 20 quedas, a análise
+  para com esse motivo.
 - **Imagem sem DPI e com um lado de poucos pixels** não ocupa mais gigabytes de memória na
   análise nem ao ser girada.
 
