@@ -47,3 +47,10 @@ novo com manifesto e SHA-256 de cada página de origem e de destino
 ## Dependências
 
 Política e lista em [Licenças de terceiros](licencas.md).
+
+Avisos abertos nas versões travadas em `engine/uv.lock` (conferidos com `pip-audit` em
+2026-12-24):
+
+| Pacote | Aviso | Situação |
+| --- | --- | --- |
+| Pillow 13.0.0 | [GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) (CVE-2026-137940): divisão ou resto em `ImageMath` derruba o processo com uma imagem preparada | Sem versão corrigida publicada. **Não afeta o programa:** o motor, as ferramentas e o empacotamento não usam `ImageMath`; `tests/test_architecture.py` impede que passem a usar. Atualizar o Pillow quando sair a correção |

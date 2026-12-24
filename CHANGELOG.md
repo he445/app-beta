@@ -29,6 +29,13 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 - **Imagem sem DPI e com um lado de poucos pixels** não ocupa mais gigabytes de memória na
   análise nem ao ser girada.
 
+### Segurança
+
+- O token da API é comparado em tempo constante.
+- `filelock` atualizado por causa de avisos de segurança. O aviso aberto do Pillow 13.0.0
+  (`ImageMath`) não atinge o programa, que não usa esse módulo; a análise está em
+  [Segurança e privacidade](docs/seguranca-e-privacidade/index.md).
+
 ### Alterado
 
 - **Camada de aplicação sem importar adaptadores:** formatos aceitos e exibição de

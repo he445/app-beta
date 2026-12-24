@@ -54,3 +54,12 @@ def test_composition_root_is_the_only_exception() -> None:
         if any(name.startswith("qa_engine.adapters") for name in imports(path))
     }
     assert guilty == {COMPOSITION_ROOT}
+
+
+def test_nothing_uses_pillow_image_math() -> None:
+    """GHSA-rr9w-vmjp-9cg9: ``ImageMath`` derruba o processo e ainda não tem correção."""
+    repo = Path(__file__).resolve().parents[2]
+    folders = [repo / "engine/src", repo / "tools", repo / "deploy", repo / "conformance"]
+    files = [f for folder in folders for f in folder.rglob("*.py")]
+    assert files
+    assert [f.name for f in files if "ImageMath" in f.read_text("utf-8")] == []

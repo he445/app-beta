@@ -66,6 +66,9 @@ def test_requires_token(client: TestClient) -> None:
     r = client.get("/batches")
     assert r.status_code == 401
     assert r.headers["content-type"].startswith("application/problem+json")
+    for wrong in (b"Bearer ", b"Bearer segredo", TOKEN.encode(), "Bearer sênha".encode("latin-1")):
+        assert client.get("/batches", headers={"Authorization": wrong}).status_code == 401
+    assert client.get("/batches", headers=AUTH).status_code == 200
 
 
 def test_full_review_flow(client: TestClient, small_batch: Path) -> None:

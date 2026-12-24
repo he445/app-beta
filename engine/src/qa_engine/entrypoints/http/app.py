@@ -1249,7 +1249,9 @@ def create_app(
         protected = request.url.path.startswith(API_PREFIXES) and request.url.path not in PUBLIC
         if settings.api_token and protected and request.method != "OPTIONS":
             header = request.headers.get("authorization", "")
-            if header != f"Bearer {settings.api_token}":
+            expected = f"Bearer {settings.api_token}"
+            # Tempo constante; em bytes, porque texto fora do ASCII faria a comparação falhar.
+            if not secrets.compare_digest(header.encode("utf-8"), expected.encode("utf-8")):
                 return problem(401, "Não autorizado", "Envie Authorization: Bearer <token>.")
         return await call_next(request)
 
