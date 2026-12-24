@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import platform
 import secrets
 import shutil
@@ -340,7 +341,11 @@ class Engine:
         snapshot = self.batch_dir(row.id) / SNAPSHOT_FILE
         before: set[str] = set()
         if snapshot.is_file():
-            before = set(json.loads(snapshot.read_text("utf-8")).get("files", {}))
+            try:
+                before = set(json.loads(snapshot.read_text("utf-8"))["files"])
+            except (ValueError, KeyError, TypeError):
+                # Retrato pela metade (a luz caiu enquanto era gravado): a análise tira outro.
+                snapshot.unlink()
         deadline = time.monotonic() + RESUME_WAIT_SECONDS
         while True:
             try:
@@ -1143,7 +1148,10 @@ class ResumeError(Exception):
 def write_whole(path: Path, text: str) -> None:
     """Grava o arquivo inteiro ou nada: quem reabre depois de uma queda não acha metade."""
     part = path.with_name(path.name + ".part")
-    part.write_text(text, encoding="utf-8")
+    with part.open("w", encoding="utf-8") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())  # numa queda de luz, a troca não pode chegar antes do conteúdo
     part.replace(path)
 
 

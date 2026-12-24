@@ -506,6 +506,19 @@ def test_analysis_that_cannot_resume_says_why_and_frees_the_box(
         assert not list((desktop.reports_dir or box).rglob("*.lock"))
 
 
+def test_half_written_snapshot_is_taken_again(
+    desktop: Settings, box: Path, held: threading.Event
+) -> None:
+    batch_id, chosen = interrupted(desktop, box, held)
+    snapshot = desktop.data_dir / "batches" / batch_id / "snapshot.json"
+    whole = json.loads(snapshot.read_text("utf-8"))
+    snapshot.write_text(snapshot.read_text("utf-8")[:40], "utf-8")
+    with TestClient(create_app(desktop)) as client:
+        assert until(client, f"/batches/{batch_id}", "analyzed", "failed")["status"] == "analyzed"
+        assert decided(ok(client.get(f"/batches/{batch_id}/report", headers=AUTH))) == chosen
+    assert json.loads(snapshot.read_text("utf-8")) == whole
+
+
 def test_batches_resume_oldest_first_with_their_station(tmp_path: Path) -> None:
     repo = SqliteRepository(tmp_path / "qa.sqlite3")
     for name, at, station in (("b", "2026-12-24T11", "bra"), ("a", "2026-12-24T10", None)):

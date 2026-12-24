@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -170,6 +171,8 @@ class BoxLocks:
         self.reviewer = reviewer
         self.program_version = program_version
         self.now = now
+        self._guard = threading.RLock()
+        """Renovar e soltar rodam em threads diferentes e mexem no mesmo arquivo."""
 
     def own(self, lock: BoxLock) -> bool:
         """A trava é desta pessoa nesta máquina (abrir de novo a própria caixa é permitido)."""
@@ -288,18 +291,25 @@ class BoxLocks:
         """
         now = _iso(self.now())
         for hold in self.repo.box_holds(state="held"):
-            scope = hold["scope"]
-            targets = ["shared", "local"] if scope == "local" and self.shared else [scope]
-            for target in targets:
-                try:
-                    outcome = self._renew_one(hold, target, now)
-                except OSError as exc:
-                    log.warning("trava da caixa %s não renovada: %s", hold["box"], exc)
-                    continue
-                if outcome == "renewed" and target != scope:
-                    with contextlib.suppress(OSError):
-                        self.local.remove(hold["box"])
-                break
+            with self._guard:
+                still = self.repo.box_holds(hold["batch_id"], "held")
+                if any(h["box"] == hold["box"] for h in still):
+                    self._renew_hold(hold, now)
+                # Senão, foi solta depois da listagem: renovar criaria uma trava sem dono.
+
+    def _renew_hold(self, hold: Mapping[str, Any], now: str) -> None:
+        scope = hold["scope"]
+        targets = ["shared", "local"] if scope == "local" and self.shared else [scope]
+        for target in targets:
+            try:
+                outcome = self._renew_one(hold, target, now)
+            except OSError as exc:
+                log.warning("trava da caixa %s não renovada: %s", hold["box"], exc)
+                continue
+            if outcome == "renewed" and target != scope:
+                with contextlib.suppress(OSError):
+                    self.local.remove(hold["box"])
+            break
 
     def _renew_one(self, hold: Mapping[str, Any], target: str, now: str) -> str:
         batch_id, box = hold["batch_id"], hold["box"]
@@ -334,6 +344,10 @@ class BoxLocks:
 
     def release(self, batch_id: str, boxes: Iterable[str] | None = None) -> None:
         """Solta as travas do lote (caixa concluída, lote apagado ou análise que falhou)."""
+        with self._guard:
+            self._release(batch_id, boxes)
+
+    def _release(self, batch_id: str, boxes: Iterable[str] | None) -> None:
         only = set(boxes) if boxes is not None else None
         now = _iso(self.now())
         for hold in self.repo.box_holds(batch_id, "held"):

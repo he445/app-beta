@@ -154,6 +154,26 @@ def test_same_person_can_reopen_the_own_box(tmp_path: Path) -> None:
     assert not is_abandoned(lock, clock())
 
 
+def test_lock_released_during_a_renewal_does_not_come_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "rede"
+    me = machine(tmp_path, "MAQ-1", "fulano", Clock(), shared)
+    me.acquire("lote-a", ["0412"])
+    real = me.repo.box_holds
+
+    def stale(batch_id: str | None = None, state: str | None = None) -> list[dict[str, Any]]:
+        listed = real(batch_id, state)
+        if batch_id is None:  # a renovação acabou de listar; a caixa é solta agora
+            me.release("lote-a")
+        return listed
+
+    monkeypatch.setattr(me.repo, "box_holds", stale)
+    me.renew()
+    assert not list(shared.rglob("*.lock"))
+    assert [h["state"] for h in real("lote-a")] == ["released"]
+
+
 def test_without_shared_folder_the_lock_is_local(tmp_path: Path) -> None:
     clock = Clock()
     me = machine(tmp_path, "MAQ-1", "fulano", clock, None)
